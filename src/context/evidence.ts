@@ -9,7 +9,10 @@
  * envelopes, bodies re-retrieved from disk on the fly — plus a fresh
  * core:diff. Nothing is stored except the call ledger (tool + prepared
  * params + turn); staleness is unrepresentable because no bytes are kept.
- * Over budget, oldest drops first with a named accounting line.
+ * Over budget, oldest drops first with a named accounting line. The budget is
+ * a share of the model's input context, never a fixed character number, and a
+ * body that does not fit is listed by handle — never truncated with advice to
+ * read it again.
  *
  * Re-served answers are native toolCall/toolResult message pairs carrying the
  * exact original params — the same structure as live results, which is what
@@ -34,20 +37,12 @@ export interface RetainedCall {
   seeded?: boolean;
 }
 
-/**
- * Per-turn execution guard. The *prompt* is bounded by the evidence budget
- * (a share of the model's input), not by a call count; this only stops a
- * pathological turn from re-reading hundreds of files for nothing.
- */
-export const MAX_EVIDENCE_EXECUTIONS = 80;
 /** Ledger memory guard: entries kept in memory for later turns. Pruning is the
  * model's job; this exists so a very long run cannot grow without bound. */
 export const MAX_LEDGER_ENTRIES = 400;
-/** Per-envelope share: one read may take a quarter of the section, so a long
- * file arrives whole on a big model instead of being clipped at a fixed size. */
-const ENVELOPE_SHARE = 0.25;
-const ENVELOPE_FLOOR = 4_096;
-const DIFF_CAP_CHARS = 8_192;
+/** Maximum share of the evidence section one fresh diff may occupy. Derived
+ * from the section budget (itself a share of the model's input), not fixed. */
+const DIFF_SHARE = 0.25;
 
 function textOf(result: { content: Array<{ type?: unknown; text?: unknown }> }): string {
   return result.content
@@ -67,12 +62,6 @@ function withProvenance(envelope: string, handle: string): string {
     return [lines[0], tag, ...lines.slice(1)].join("\n");
   }
   return `${tag}\n${envelope}`;
-}
-
-function capEnvelope(text: string, maxChars: number): string {
-  const cap = Math.max(ENVELOPE_FLOOR, Math.floor(maxChars * ENVELOPE_SHARE));
-  if (text.length <= cap) return text;
-  return `${text.slice(0, cap)}…[trimmed for evidence budget; re-inspect to expand]`;
 }
 
 /** Stable short handle for a retained call, so the model can name what to drop. */
@@ -111,6 +100,9 @@ export interface EvidenceInput {
   maxChars: number;
   /** Handles the model pruned; never re-served again this run. */
   dropped?: ReadonlySet<string>;
+  /** Files changed by this run. Their current bodies come first so an edit
+   *  never has to be preceded by another read of the same file. */
+  pinnedPaths?: readonly string[];
 }
 
 export interface BuiltEvidence {
@@ -201,16 +193,20 @@ export async function buildEvidence(input: EvidenceInput): Promise<BuiltEvidence
   const taken: TakenCall[] = [];
   /** Calls that did not fit this turn: named so the model can prune or accept. */
   const withheld: Array<{ handle: string; label: string }> = [];
-  let executions = 0;
 
   const used = (): number => taken.reduce((sum, entry) => sum + entry.text.length + 2, 0);
 
-  // Broad knowledge first (outlines, symbol searches, reads of issues), then
-  // specifics newest-first (file bodies, slices). A long survey therefore keeps
-  // its whole outline set and only sheds the oldest bodies.
-  const broad = input.retained.filter((call) => !isSpecificCall(call));
-  const specific = input.retained.filter((call) => isSpecificCall(call));
-  const ordered = [...broad, ...specific];
+  const pinned = (call: RetainedCall): boolean => {
+    const path = (call.params as { query?: unknown }).query;
+    return typeof path === "string" && (input.pinnedPaths ?? []).some((p) => path.startsWith(p));
+  };
+  // Files this run is changing lead, then broad knowledge (outlines, symbol
+  // searches, issue reads), then specifics newest-first. An over-budget run
+  // sheds the oldest incidental bodies, never the file under edit.
+  const pinnedCalls = input.retained.filter(pinned);
+  const broad = input.retained.filter((call) => !pinned(call) && !isSpecificCall(call));
+  const specific = input.retained.filter((call) => !pinned(call) && isSpecificCall(call));
+  const ordered = [...pinnedCalls, ...broad, ...specific];
 
   for (const call of ordered) {
     if (input.keptIds.has(call.id)) continue;
@@ -222,17 +218,12 @@ export async function buildEvidence(input: EvidenceInput): Promise<BuiltEvidence
       withheld.push({ handle, label: callLabel(call) });
       continue;
     }
-    if (executions >= MAX_EVIDENCE_EXECUTIONS) {
-      withheld.push({ handle, label: callLabel(call) });
-      continue;
-    }
     const tool = call.tool === "command" ? input.command : input.inspect;
     if (!tool) continue;
-    executions += 1;
     let result: { content: Array<{ type?: unknown; text?: unknown }>; isError?: boolean };
     try {
       result = (await tool.execute(
-        `evidence-${executions}`,
+        `evidence-${taken.length + 1}`,
         call.params as never,
         new AbortController().signal,
       )) as unknown as typeof result;
@@ -240,20 +231,24 @@ export async function buildEvidence(input: EvidenceInput): Promise<BuiltEvidence
       continue;
     }
     if (!result || result.isError) continue;
-    const text = textOf(result).trim();
-    if (!text) continue;
-    const capped = capEnvelope(withProvenance(text, handle), input.maxChars);
-    if (used() + capped.length + 2 > input.maxChars && taken.length > 0) {
+    const body = textOf(result).trim();
+    if (!body) continue;
+    const text = withProvenance(body, handle);
+    // Bodies are never clipped: a truncated body is unusable as an edit
+    // anchor and invites the very re-read this section exists to prevent.
+    // If it does not fit, list the handle so the model can prune something.
+    if (used() + text.length + 2 > input.maxChars && taken.length > 0) {
       withheld.push({ handle, label: callLabel(call) });
       continue;
     }
-    taken.push({ call, text: capped });
+    taken.push({ call, text });
   }
 
   const diff = (await input.diff().catch(() => "")).trim();
   let diffText: string | null = null;
   if (diff) {
-    const capped = diff.length > DIFF_CAP_CHARS ? diff.slice(0, DIFF_CAP_CHARS) + "…[trimmed for evidence budget]" : diff;
+    const allowance = Math.max(1, Math.floor(input.maxChars * DIFF_SHARE));
+    const capped = diff.length > allowance ? `${diff.slice(0, allowance)}…[trimmed to fit the evidence budget]` : diff;
     const labeled = "command core:diff (fresh this turn):\n" + capped;
     if (used() + labeled.length + 2 <= input.maxChars || taken.length === 0) diffText = labeled;
   }

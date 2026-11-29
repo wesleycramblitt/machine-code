@@ -67,12 +67,16 @@ const PRIORITY_ORDER: Record<string, number> = { high: 0, medium: 1, low: 2 };
  * The ordered queue of issues the orchestrator may dispatch next.
  *
  * An issue qualifies when: a feature/bug starts from an
- * `ENGINEER_WORK_STATUSES` status, or an idea is `researched`; every
+ * `ENGINEER_WORK_STATUSES` status, or an idea still needs research; every
  * `depends:` slug is satisfied (`done`, or a researched idea — unknown
  * slugs never block, matching `unmetDepends`); no active run is already
  * attached to it; and its `files:` footprint does not overlap a currently
  * running orchestrator issue (the runner refuses concurrent overlapping
  * work).
+ *
+ * A researched idea is a completed architect artifact, not pending work.
+ * Every run attached to it is deprecated, including failures: old blocked
+ * runs must never be used as a reason to re-dispatch it.
  *
  * `startedSlugs` names the orchestrator's dispatched issues; only those that
  * still have an active run in `runs` count as running for the footprint
@@ -104,7 +108,11 @@ export function runnableIssues(
   return issues
     .filter((issue) => {
       if (issue.kind === "ideas") {
-        if (issue.status !== "researched") return false;
+        // Research is dispatched only while the idea still needs it. Once
+        // `idea_researched` moves the file into .researched/, all of that
+        // idea's runs — failures included — are deprecated history and the
+        // orchestrator must leave them alone.
+        if (issue.status !== "needs-research") return false;
       } else if (!(ENGINEER_WORK_STATUSES as readonly string[]).includes(issue.status)) {
         return false;
       }
@@ -114,23 +122,6 @@ export function runnableIssues(
       if (issue.depends.some((dep) => dep !== issue.slug && known.has(dep) && !satisfied.has(dep))) return false;
       // Already being worked, or its files overlap a running orchestrator issue.
       if (activeItems.has(issue.slug)) return false;
-      // A researched idea has no retry ladder: once the orchestrator has
-      // started architect work on it (slug in the dispatch ledger), do not relaunch
-      // a duplicate — unless that work never produced a result (it
-      // hard-failed or was cancelled), which leaves the idea genuinely
-      // unresearched and fit to try again. Features and bugs are untouched:
-      // their failed-work statuses legitimately re-dispatch after a run ends.
-      if (
-        issue.kind === "ideas" &&
-        startedSlugs.includes(issue.slug) &&
-        !runs.some(
-          (run) =>
-            runItemId(run) === issue.slug &&
-            (RUN_FAILURE_STATES.includes(run.status) || run.status === "cancelled"),
-        )
-      ) {
-        return false;
-      }
       return overlapFootprints(issue.files, runningFootprints).length === 0;
     })
     .sort(

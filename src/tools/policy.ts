@@ -27,7 +27,7 @@ export const TOOL_GUIDE = [
   '  Regex fallback for multi-word patterns: `{"query": "pattern", "regex": true}` — single keywords work without regex',
   '  Never use `"path": "src"` with a keyword — that lists the directory instead of searching.',
   "  Page (fallback): `{\"query\": \"src/file.ts:1-200\"}` — 200 lines minimum per page. Paging costs a turn per page; prefer the shapes above.",
-  "  Earlier answers reappear under `<evidence>`, re-read fresh from disk — do not re-ask for what is already there. Re-inspect only for a narrower slice or a file that changed since.",
+  "  Earlier answers reappear under `<evidence>`, re-read fresh from disk — never re-ask for what is already there. Files changed this run are re-served first and whole; if a body is missing, prune an unrelated handle with `context {action:\"forget\", evidence:[handle]}` instead of repeating the query.",
   "",
   "### 2b. Import graph — ask the map, not a search",
   '  Reverse imports (who breaks if this moves): `{"action": "dependents", "path": "src/loop.ts"}`',

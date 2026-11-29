@@ -206,6 +206,63 @@ describe("buildEvidence", () => {
     }
   });
 
+  it("never clips a body or tells the model to re-inspect it", async () => {
+    const root = makeRepo();
+    try {
+      const big = "x".repeat(5_000);
+      writeFileSync(join(root, "big.ts"), big);
+      const inspect = inspectTool({ root, processes: undefined });
+      const retained = [
+        { id: "c2", tool: "inspect", params: { query: "a.ts" }, turn: 2 },
+        { id: "c1", tool: "inspect", params: { query: "big.ts" }, turn: 1 },
+      ];
+      const out = await buildEvidence({
+        retained,
+        inspect,
+        diff: async () => "",
+        keptIds: new Set(),
+        // Small body fits; the older 5k body does not and must be withheld
+        // by handle, never truncated with "re-inspect to expand".
+        maxChars: 400,
+      });
+      assert.doesNotMatch(out.text, /re-inspect to expand|trimmed for evidence budget/);
+      assert.match(out.text, /withheld for the evidence budget/);
+      assert.match(out.text, /ev[0-9a-f]{4}/);
+      const bodies = out.messages
+        .filter((m) => m.role === "toolResult")
+        .flatMap((m) => m.content.map((c) => String(c.text)));
+      assert.ok(!bodies.some((body) => body.includes(big)));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("serves files changed this run first under a tight budget", async () => {
+    const root = makeRepo();
+    try {
+      const inspect = inspectTool({ root, processes: undefined });
+      const retained = [
+        { id: "c2", tool: "inspect", params: { query: "b.ts" }, turn: 2 },
+        { id: "c1", tool: "inspect", params: { query: "a.ts" }, turn: 1 },
+      ];
+      const out = await buildEvidence({
+        retained,
+        inspect,
+        diff: async () => "",
+        keptIds: new Set(),
+        maxChars: 120,
+        pinnedPaths: ["a.ts"],
+      });
+      const queries = out.messages
+        .filter((m) => m.role === "assistant")
+        .flatMap((m) => m.content.map((b) => b.arguments.query));
+      assert.deepEqual(queries, ["a.ts"]);
+      assert.match(out.text, /withheld/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("honours pruned handles", async () => {
     const root = makeRepo();
     try {

@@ -14,7 +14,15 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { writeIssue, updateIssueContents, gateErrors, normalizeGate } from "../dist/plan/issues.js";
+import {
+  writeIssue,
+  updateIssueContents,
+  gateErrors,
+  normalizeGate,
+  normalizeAcceptance,
+  cyclicDepends,
+  findIssue,
+} from "../dist/plan/issues.js";
 import { layout } from "../dist/paths.js";
 
 function repo() {
@@ -41,6 +49,33 @@ describe("gateErrors", () => {
   it("retires research:verify by mapping it to issue-curation:verify", () => {
     assert.equal(normalizeGate("research:verify"), "issue-curation:verify");
     assert.equal(normalizeGate("script:build"), "script:build");
+    assert.deepEqual(normalizeAcceptance(["research:verify", "script:test"]), [
+      "issue-curation:verify",
+      "script:test",
+    ]);
+  });
+});
+
+describe("cyclicDepends", () => {
+  it("finds a mutual cycle and ignores self/unknown edges", () => {
+    const cycles = cyclicDepends([
+      { slug: "a", depends: ["b", "a", "missing"] },
+      { slug: "b", depends: ["a"] },
+      { slug: "c", depends: ["a"] },
+      { slug: "d", depends: ["d", "missing"] },
+    ]);
+    assert.deepEqual(cycles, ["a", "b"]);
+  });
+
+  it("finds a longer cycle", () => {
+    assert.deepEqual(
+      cyclicDepends([
+        { slug: "a", depends: ["b"] },
+        { slug: "b", depends: ["c"] },
+        { slug: "c", depends: ["a"] },
+      ]),
+      ["a", "b", "c"],
+    );
   });
 });
 
@@ -59,6 +94,58 @@ describe("writeIssue", () => {
           }),
         /proves a curation run, not a build/,
       );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("normalizes a retired gate when reading an old idea back", () => {
+    const { root, l } = repo();
+    try {
+      writeIssue(l, {
+        kind: "ideas",
+        slug: "legacy-idea",
+        prompt: "x".repeat(240),
+        acceptance: ["research:verify"],
+        status: "researched",
+      });
+      const issue = findIssue(l, "legacy-idea");
+      assert.deepEqual(issue.verify, ["issue-curation:verify"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects a retired curation gate on a feature at create time", () => {
+    const { root, l } = repo();
+    try {
+      assert.throws(
+        () =>
+          writeIssue(l, {
+            kind: "features",
+            slug: "legacy-feature",
+            prompt: "x".repeat(240),
+            files: ["src/a.ts"],
+            acceptance: ["research:verify"],
+          }),
+        /proves a curation run, not a build/,
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not rewrite file paths through the gate normalizer", () => {
+    const { root, l } = repo();
+    try {
+      writeIssue(l, {
+        kind: "features",
+        slug: "odd-path",
+        prompt: "x".repeat(240),
+        files: ["research:verify.java"],
+        acceptance: ["script:build"],
+      });
+      assert.deepEqual(findIssue(l, "odd-path").files, ["research:verify.java"]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

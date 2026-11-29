@@ -90,6 +90,16 @@ export function normalizeGate(gate: string): string {
   return LEGACY_GATES[gate] ?? gate;
 }
 
+/** Retired names must also be rewritten when gates are read back from an
+ * issue file. `research:verify` was retired but old idea files still carry
+ * it, so leaving it unnormalized makes those runs block forever on an
+ * unknown command. */
+export function normalizeAcceptance(gates: readonly string[]): string[] {
+  return gates
+    .map((gate) => normalizeGate(gate.trim()))
+    .filter((gate) => gate.length > 0);
+}
+
 /** Acceptance entries that are illegal for a kind. Empty means the list is fine. */
 export function gateErrors(kind: IssueKind, acceptance: readonly string[]): string[] {
   if (kind === "ideas" || kind === "references") return [];
@@ -99,6 +109,39 @@ export function gateErrors(kind: IssueKind, acceptance: readonly string[]): stri
       (gate) =>
         `${gate} proves a curation run, not a build — features/bugs need an acceptance gate that proves the code (e.g. script:build)`,
     );
+}
+
+/** Slugs that sit on a `depends:` cycle. Self-dependencies are ignored
+ * (callers already do), and unknown slugs never block, so neither can form
+ * a cycle. A cycle is a hard scheduling deadlock: every member waits on
+ * another member, so none can ever satisfy `depends`. */
+export function cyclicDepends(issues: readonly Pick<Issue, "slug" | "depends">[]): string[] {
+  const known = new Set(issues.map((issue) => issue.slug));
+  const edges = new Map(
+    issues.map((issue) => [
+      issue.slug,
+      issue.depends.filter((dep) => dep !== issue.slug && known.has(dep)),
+    ]),
+  );
+  const state = new Map<string, number>();
+  const stack: string[] = [];
+  const cycles = new Set<string>();
+  const visit = (slug: string): void => {
+    state.set(slug, 1);
+    stack.push(slug);
+    for (const dep of edges.get(slug) ?? []) {
+      const seen = state.get(dep) ?? 0;
+      if (seen === 0) visit(dep);
+      else if (seen === 1) {
+        const at = stack.indexOf(dep);
+        if (at >= 0) for (const node of stack.slice(at)) cycles.add(node);
+      }
+    }
+    stack.pop();
+    state.set(slug, 2);
+  };
+  for (const slug of edges.keys()) if (!state.has(slug)) visit(slug);
+  return [...cycles].sort();
 }
 
 export const ISSUE_STATUS_LABELS: Record<DisplayStatus, string> = {
@@ -302,7 +345,7 @@ function toFiles(value: unknown): string[] {
         ? value.filter((entry): entry is string => typeof entry === "string")
         : [];
   return raw
-    .map((entry) => normalizeGate(entry.trim()))
+    .map((entry) => entry.trim())
     .filter((entry) => entry.length > 0 && !/^(undefined|null)$/i.test(entry));
 }
 
@@ -311,10 +354,10 @@ function toReview(value: unknown): ReviewMode {
 }
 
 function toAcceptance(front: Record<string, unknown>): string[] {
-  if (typeof front.acceptance === "string") return front.acceptance.split(",").map((e) => e.trim()).filter(Boolean);
-  if (Array.isArray(front.acceptance)) return front.acceptance.filter((e): e is string => typeof e === "string");
-  if (typeof front.verify === "string") return front.verify.split(",").map((e) => e.trim()).filter(Boolean);
-  if (Array.isArray(front.verify)) return front.verify.filter((e): e is string => typeof e === "string");
+  if (typeof front.acceptance === "string") return normalizeAcceptance(front.acceptance.split(","));
+  if (Array.isArray(front.acceptance)) return normalizeAcceptance(front.acceptance);
+  if (typeof front.verify === "string") return normalizeAcceptance(front.verify.split(","));
+  if (Array.isArray(front.verify)) return normalizeAcceptance(front.verify);
   return [];
 }
 
@@ -608,24 +651,23 @@ export function writeIssue(layout: Layout, input: NewIssueInput): Issue {
   // otherwise use the repository's script gates. Ideas run
   // issue-curation:verify to confirm the run produced at least one
   // artifact; references run reference:verify against the central store.
-  const requested =
+  const requested = normalizeAcceptance(
     input.acceptance && input.acceptance.length > 0
       ? input.acceptance
       : input.verify && input.verify.length > 0
         ? input.verify
-        : [];
+        : [],
+  );
   const badGates = gateErrors(input.kind, requested);
   if (badGates.length > 0) throw new Error(badGates[0]!);
   let acceptance =
-    input.acceptance && input.acceptance.length > 0
-      ? input.acceptance
-      : input.verify && input.verify.length > 0
-        ? input.verify
-        : input.kind === "ideas"
-          ? ["issue-curation:verify"]
-          : input.kind === "references"
-            ? ["reference:verify"]
-            : hasRepoScript(layout, "build")
+    requested.length > 0
+      ? requested
+      : input.kind === "ideas"
+        ? ["issue-curation:verify"]
+        : input.kind === "references"
+          ? ["reference:verify"]
+          : hasRepoScript(layout, "build")
             ? ["script:build"]
             : [];
   if (verification === "verified" && hasRepoScript(layout, "test") && !acceptance.includes("script:test")) {
@@ -716,9 +758,10 @@ export function updateIssueContents(
     else delete front.files;
   }
   if (patch.acceptance !== undefined) {
-    const badGates = gateErrors(issue.kind, patch.acceptance);
+    const next = normalizeAcceptance(patch.acceptance);
+    const badGates = gateErrors(issue.kind, next);
     if (badGates.length > 0) throw new Error(badGates[0]!);
-    if (patch.acceptance.length > 0) front.acceptance = patch.acceptance;
+    if (next.length > 0) front.acceptance = next;
     else delete front.acceptance;
     delete front.verify;
   }

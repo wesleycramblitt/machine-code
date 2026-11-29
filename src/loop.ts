@@ -45,6 +45,7 @@ import { renderPromptMessages, keptToolCallIds } from "./context/render.js";
 import { toolIndexBody } from "./context/references.js";
 import { findIssue } from "./plan/issues.js";
 import { buildEvidence, changedIssuesText, evidenceHandle, MAX_LEDGER_ENTRIES, type RetainedCall } from "./context/evidence.js";
+import { isMaterialProgress, progressNudge, repeatReadNudge } from "./context/progress.js";
 import { runCommand } from "./commands/registry.js";
 import type { FinishRequest } from "./tools/finish.js";
 import { gateFailureText, runGates, type GateResult, type GateSpec } from "./verify.js";
@@ -664,22 +665,19 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
   let lastOverviewChars = 0;
   let lastBudget: ContextBudget | null = null;
   let lastSymbolsChars = 0;
-  /** Consecutive turns with tool calls but no note, plan update, or edit.
-   * Any streak at all carries a reminder on the next prompt. */
+  /** Consecutive turns with tool calls but no edit, write, or finish. Notes
+   * and plan updates are bookkeeping, not progress, and do not reset this. */
   let readOnlyStreak = 0;
+  /** Identical inspect calls this run, by prepared params. Repeated reads
+   * are intercepted by name instead of being mistaken for progress. */
+  const inspectCounts = new Map<string, number>();
+  let repeatReadWarning: string | null = null;
   /** Consecutive text-only turns (no tool calls, no finish) on a run that
    * owes a change. The first ones get a reprompt and a continue; past the
    * cap the run ends and the existing blocked handling applies. */
   let textOnlyStreak = 0;
   let continuePromptArmed = false;
   const MAX_TEXT_ONLY_CONTINUES = 2;
-  /** Files shorter than this seed their whole body into evidence; longer files
- * seed an outline (signatures), which is what a model reads anyway. */
-const SEED_BODY_LINES = 200;
-/** Absolute ceiling for re-served evidence per prompt. The share below is
-   * unbounded on large windows; without this, old reads crowd out the
-   * instructions. Most-recent-first with oldest-drop still applies. */
-  const EVIDENCE_MAX_CHARS = 96_000;
   const ctxBudget = input.machine.context.budget;
 
   /**
@@ -697,21 +695,22 @@ const SEED_BODY_LINES = 200;
     const symbols = Math.max(2_048, Math.floor(variablePool * ctxBudget.symbols));
     const map = Math.max(1_024, Math.floor(variablePool * ctxBudget.map));
     const state = Math.max(4_096, Math.floor(variablePool * ctxBudget.state));
+    // Evidence scales with the model's input budget (and with the files this
+    // run seeded). No flat ceiling: on a 1M-window model the full curated
+    // evidence fits, and a body that still does not fit is named by handle
+    // instead of being clipped with "read it again".
+    const evidenceShare = Math.max(2_048, Math.floor(variablePool * ctxBudget.evidence));
     // Seeded files ride in evidence, so their bytes move out of the context
-    // block instead of doubling the pool. Long files seed an outline, so this
-    // stays small in practice.
+    // block instead of doubling the pool. Their allowance is itself a share
+    // of the evidence budget — no fixed line count or outline size.
     const seedChars = (input.seedEvidence ?? []).reduce((sum, path) => {
       try {
-        const text = readFileSync(join(input.root, path), "utf8");
-        return sum + (text.split("\n").length < SEED_BODY_LINES ? text.length : 4_096);
+        return sum + Math.min(readFileSync(join(input.root, path), "utf8").length, evidenceShare);
       } catch {
         return sum;
       }
     }, 0);
-    const evidence = Math.min(
-      EVIDENCE_MAX_CHARS,
-      Math.max(2_048, Math.floor(variablePool * ctxBudget.evidence)) + seedChars,
-    );
+    const evidence = evidenceShare + Math.min(seedChars, evidenceShare);
     const wholeFile = Math.max(2_048, Math.floor(variablePool * ctxBudget.wholeFile));
     // Retained prose turns: the conversation, not the old tool traffic.
     const transcript = Math.min(48_000, Math.max(4_096, Math.floor(variablePool * ctxBudget.transcript)));
@@ -722,26 +721,26 @@ const SEED_BODY_LINES = 200;
     return { symbols, map, state, evidence, transcript, wholeFile, contextBlock };
   };
 
-  /** Reminder appended to the next prompt after a read-only turn.
-   * Progress means an edit, a write, a finish, or a completed plan step — not
-   * another note. Prompt text alone did not hold, so the streak count names
-   * the lapse; the asks are all actions that advance the tree or the plan. */
-  const recordNudge = (streak: number): string =>
-    `${streak} turn${streak === 1 ? "" : "s"} since the last edit, write, finish, or completed plan step. ` +
-    `Advance the work now: edit the file you are working on, or mark the current plan step done and start the next one. ` +
-    `A note does not move the run forward; if the next step needs no new fact, edit instead of reading again.`;
+  /** Reminder appended to the next prompt after turns with no material work. */
   const withRecordNudge = (
     messages: import("@earendil-works/pi-agent-core").AgentMessage[],
   ): import("@earendil-works/pi-agent-core").AgentMessage[] => {
-    if (readOnlyStreak < 1) return messages;
-    recorder.event("record_nudge", { streak: readOnlyStreak });
+    const additions: string[] = [];
+    if (readOnlyStreak >= 1) {
+      recorder.event("record_nudge", { streak: readOnlyStreak });
+      additions.push(progressNudge(readOnlyStreak));
+    }
+    if (repeatReadWarning) {
+      additions.push(repeatReadWarning);
+      repeatReadWarning = null;
+    }
+    if (additions.length === 0) return messages;
     return [
       ...messages,
-      {
-        role: "user",
-        content: recordNudge(readOnlyStreak),
-        timestamp: Date.now(),
-      } as unknown as import("@earendil-works/pi-agent-core").AgentMessage,
+      ...additions.map(
+        (content) =>
+          ({ role: "user", content, timestamp: Date.now() }) as unknown as import("@earendil-works/pi-agent-core").AgentMessage,
+      ),
     ];
   };
 
@@ -1055,8 +1054,6 @@ const SEED_BODY_LINES = 200;
     let truncationRecovery = false;
     /** Salvaged args of this turn's tool calls, so a cut write can be persisted. */
     const pendingToolArgs = new Map<string, unknown>();
-    /** Fewest open plan steps seen so far; a decrease is real progress. */
-    let openPlanSteps = Number.POSITIVE_INFINITY;
     /** Successful read-only command results for the current file state. */
     const commandCache = new Map<string, { epoch: number; turn: number; text: string; preview: string }>();
     /** Distinct successful inspect calls, for re-served evidence. Insertion
@@ -1208,20 +1205,22 @@ const SEED_BODY_LINES = 200;
     const rawTools = coreTools(toolCtx, input.agent.tools);
     // Files the run is about ride in as native inspect pairs from turn 0: the
     // same shape as a live read, re-executed from disk each turn, so the model
-    // sees current state instead of static context it may distrust. Long files
-    // seed an outline — models read a wall of body as noise and search anyway.
+    // sees current state instead of static context it may distrust. A file
+    // that cannot fit the model-derived evidence share seeds an outline; the
+    // threshold is the budget itself, not a fixed line count.
+    const seedFitChars = computeBudgets(undefined).evidence;
     const seedCall = (path: string, index: number): RetainedCall => {
-      let lines = 0;
+      let chars = 0;
       try {
-        lines = readFileSync(join(input.root, path), "utf8").split("\n").length;
+        chars = readFileSync(join(input.root, path), "utf8").length;
       } catch {
-        lines = 0;
+        chars = 0;
       }
-      const short = lines > 0 && lines < SEED_BODY_LINES;
+      const fits = chars > 0 && chars <= seedFitChars;
       return {
         id: `seed-${index + 1}`,
         tool: "inspect" as const,
-        params: short ? { query: path } : { query: path, detail: "outline" },
+        params: fits ? { query: path } : { query: path, detail: "outline" },
         turn: 0,
         seeded: true,
       };
@@ -1649,6 +1648,10 @@ const SEED_BODY_LINES = 200;
             keptIds,
             maxChars: budgets.evidence,
             dropped: prunedEvidence,
+            pinnedPaths: memory.getState().facts
+              .filter((fact) => fact.kind === "change" && fact.status === "active")
+              .map((fact) => fact.refs[0]?.path)
+              .filter((path): path is string => typeof path === "string"),
           });
           const _rendered = renderPromptMessages(
             context.messages,
@@ -1839,29 +1842,26 @@ const SEED_BODY_LINES = 200;
           const message = event.message as AssistantMessage;
           if (message.role === "assistant") {
             lastAssistant = message;
-            // A turn counts as progress when it edits, writes, finishes, or
-            // closes a plan step. A note is not progress: rewarding repeated
-            // notes is what let one run re-read the same files for hours.
+            // Only material actions count as progress. Notes, plan updates,
+            // and reads are bookkeeping: letting them reset the streak is
+            // what let one run re-read the same files for hours.
             const turnCalls = message.content.filter((block) => block.type === "toolCall");
-            const recorded = turnCalls.some((block) => {
-              if (block.type !== "toolCall") return false;
-              if (block.name === "edit" || block.name === "write" || block.name === "finish") return true;
-              if (block.name !== "context") return false;
-              const args = block.arguments as { action?: unknown; steps?: unknown } | undefined;
-              if (args?.action !== "plan" || !Array.isArray(args.steps)) return false;
-              const open = args.steps.filter((step) => {
-                if (!step || typeof step !== "object") return true;
-                return (step as { done?: unknown }).done !== true;
-              }).length;
-              if (open < openPlanSteps) {
-                openPlanSteps = open;
-                return true;
-              }
-              openPlanSteps = open;
-              return false;
-            });
+            const recorded = isMaterialProgress(turnCalls);
             if (recorded) readOnlyStreak = 0;
             else if (turnCalls.length > 0) readOnlyStreak += 1;
+            for (const block of turnCalls) {
+              if (block.type !== "toolCall" || block.name !== "inspect") continue;
+              const args = (block.arguments ?? {}) as Record<string, unknown>;
+              const key = JSON.stringify(args);
+              const count = (inspectCounts.get(key) ?? 0) + 1;
+              inspectCounts.set(key, count);
+              if (count >= 3 && count % 3 === 0) {
+                const handle = evidenceHandle({ tool: "inspect", params: args });
+                const label = String(args.query ?? key).slice(0, 80);
+                repeatReadWarning = repeatReadNudge(count, label, handle);
+                recorder.event("repeat_read_nudge", { count, handle, args });
+              }
+            }
             const usage = message.usage ?? zeroUsage;
             const actual = usage.cost?.total;
             const actualContextTokens = usage.input + usage.cacheRead;

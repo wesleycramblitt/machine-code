@@ -29,7 +29,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CommandSpec } from "./registry.js";
 import { layout } from "../paths.js";
-import { gateErrors, listIssues, type Issue } from "../plan/issues.js";
+import { cyclicDepends, gateErrors, listIssues, type Issue } from "../plan/issues.js";
 import { overlapFootprints } from "../plan/overlap.js";
 
 const GIT_PATHS = ["docs/", "references/"];
@@ -184,6 +184,17 @@ export const issueCurationVerifyCommand: CommandSpec = {
         if (changed.acceptance.length === 0 && changed.verify.length === 0) {
           quality.push(`${changed.rel}: missing acceptance: — name the gate that proves it (e.g. script:build)`);
         }
+      }
+      // A `depends:` cycle is a permanent dispatch deadlock: no member can
+      // ever be ready. Catch it here — where the architect can still remove
+      // one edge — instead of leaving the orchestrator silently stuck.
+      const touched = new Set(changedIssues.map((issue) => issue.slug));
+      const cycles = cyclicDepends(allIssues).filter((slug) => touched.has(slug));
+      if (cycles.length > 0) {
+        return {
+          text: `issue-curation:verify failed — depends cycle among ${cycles.join(", ")}; remove one edge in each cycle so the orchestrator can dispatch them`,
+          isError: true,
+        };
       }
       const pending = allIssues.filter((issue) => issue.kind !== "ideas" && issue.status !== "done");
       const violations: string[] = [];
