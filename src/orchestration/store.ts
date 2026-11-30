@@ -11,6 +11,9 @@
  *   - `active` — whether the orchestrator is running for this repo.
  *   - `startedRunIds` — ledger of run ids the orchestrator started, so
  *     counters and slot math only count orchestrator-owned runs.
+ *   - `acknowledgedExhaustionRunIds` — runs whose total model exhaustion
+ *     already stopped this repo, so a later Start does not immediately
+ *     re-stop on old history.
  *
  * Every updater reads the current document from disk, merges its patch into
  * it, and writes the merged result back atomically (writeJsonAtomic) — a
@@ -49,6 +52,8 @@ export interface OrchestratorState {
   active: boolean;
   /** Run ids the orchestrator started for this repo (append-only ledger). */
   startedRunIds: string[];
+  /** Exhaustion run ids that already stopped this repo; they must not re-trigger on restart. */
+  acknowledgedExhaustionRunIds: string[];
 }
 
 /** Worker counts the TUI cycles through. */
@@ -70,7 +75,7 @@ const DEFAULT_SETTINGS: OrchestratorSettings = {
 
 /** Fresh defaults for a repo without (valid) stored state. */
 export function defaultOrchestratorState(): OrchestratorState {
-  return { settings: { ...DEFAULT_SETTINGS }, active: false, startedRunIds: [] };
+  return { settings: { ...DEFAULT_SETTINGS }, active: false, startedRunIds: [], acknowledgedExhaustionRunIds: [] };
 }
 
 /** Path of the persisted state document for a repo. */
@@ -123,6 +128,9 @@ export function readOrchestratorState(repo: Layout): OrchestratorState {
       startedRunIds: Array.isArray(doc.startedRunIds)
         ? doc.startedRunIds.filter((id): id is string => typeof id === "string")
         : defaults.startedRunIds,
+      acknowledgedExhaustionRunIds: Array.isArray(doc.acknowledgedExhaustionRunIds)
+        ? doc.acknowledgedExhaustionRunIds.filter((id): id is string => typeof id === "string")
+        : defaults.acknowledgedExhaustionRunIds,
     };
   } catch {
     return defaultOrchestratorState();
@@ -136,6 +144,8 @@ export interface OrchestratorPatch {
   active?: boolean;
   /** Run ids to append to the started-run ledger (duplicates ignored). */
   appendRunIds?: string[];
+  /** Exhaustion run ids to acknowledge after an auto-stop (duplicates ignored). */
+  appendExhaustionRunIds?: string[];
 }
 
 /**
@@ -153,6 +163,9 @@ export function updateOrchestratorState(repo: Layout, patch: OrchestratorPatch):
     startedRunIds: patch.appendRunIds
       ? [...new Set([...current.startedRunIds, ...patch.appendRunIds])]
       : current.startedRunIds,
+    acknowledgedExhaustionRunIds: patch.appendExhaustionRunIds
+      ? [...new Set([...current.acknowledgedExhaustionRunIds, ...patch.appendExhaustionRunIds])]
+      : current.acknowledgedExhaustionRunIds,
   };
   writeJsonAtomic(orchestratorStateFile(repo), next);
   return next;

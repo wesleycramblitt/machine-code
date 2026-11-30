@@ -261,6 +261,9 @@ export class RunRecorder {
         this.summary.summary = undefined;
         this.summary.stopReason = undefined;
         this.summary.error = undefined;
+        // A new lifecycle starts fresh: an old exhaustion must not keep
+        // tripping the orchestrator's circuit breaker after a resume.
+        this.summary.exhaustedModels = undefined;
         this.summary.endedAt = undefined;
       }
       // Consume any stale control request: it was already handled by the
@@ -340,6 +343,12 @@ export class RunRecorder {
 
   event(type: string, data: Record<string, unknown> = {}): void {
     if (this.finalized && type !== "run_end") return;
+    // `retry_exhausted` is only recorded when no model is left to try — tier
+    // one and the fallback tier both failed (or every free row was tried).
+    // Persist the fact on the summary so an observer (the orchestrator) can
+    // see it without replaying events.jsonl. The run returns terminal right
+    // after the event, so no later event can clear it in this lifecycle.
+    if (type === "retry_exhausted") this.summary.exhaustedModels = true;
     const now = new Date().toISOString();
     const line: RunEvent = { t: now, type, ...data };
     appendFileSync(this.eventsFile, JSON.stringify(line) + "\n", "utf8");

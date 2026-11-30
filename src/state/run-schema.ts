@@ -174,6 +174,8 @@ export interface RunSummary {
   cost: RunCost;
   modelCalls: number;
   error?: string;
+  /** True once no model was left to try (primary tier and fallback, if set). Orchestrator circuit breaker. */
+  exhaustedModels?: boolean;
   /** Final assistant text, capped; shown in the TUI run detail. */
   finalText?: string;
   /** Harness-generated outcome summary; always written on finalize. */
@@ -296,6 +298,7 @@ export function migrateRunSummary(raw: unknown): RunSummary | null {
     cost: migrateCost(r.cost),
     modelCalls: num(r.modelCalls),
     error: str(r.error),
+    exhaustedModels: r.exhaustedModels === true ? true : undefined,
     finalText: str(r.finalText),
     summary: str(r.summary),
     // A recovered plan checkpoint can leave an old loop reason on a run that

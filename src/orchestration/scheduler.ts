@@ -12,6 +12,8 @@
  *     dispatch next, honoring kind/status, `depends:`, live runs, and the
  *     no-concurrent-overlapping-files rule.
  *   - `freeSlots` — free worker capacity against the persisted settings.
+ *   - `modelExhaustionRun` — the circuit breaker: one run with no model left
+ *     to try (both tiers failed) stops the whole orchestrator.
  *
  * The hard-fail distinction needs no new state: acceptance-gate failures do
  * not end a run (the run keeps working; the issue collects gate-failure
@@ -25,6 +27,25 @@ import { ENGINEER_WORK_STATUSES } from "../plan/issues.js";
 import { runItemId } from "../plan/lifecycle.js";
 import { overlapFootprints } from "../plan/overlap.js";
 import type { OrchestratorSettings } from "./store.js";
+
+/**
+ * The first orchestrator-owned run that exhausted every eligible model — tier
+ * one found nothing (or every candidate failed), and the fallback tier, when
+ * configured, found nothing either. One such run is enough to stop the
+ * orchestrator: every later dispatch would die the same way.
+ *
+ * `acknowledged` holds ids that already caused a stop; they persist across
+ * restarts so a fresh Start does not immediately re-stop on old history.
+ */
+export function modelExhaustionRun(
+  runs: readonly RunSummary[],
+  startedRunIds: readonly string[],
+  acknowledged: readonly string[] = [],
+): RunSummary | undefined {
+  const ledger = new Set(startedRunIds);
+  const seen = new Set(acknowledged);
+  return runs.find((run) => ledger.has(run.id) && run.exhaustedModels === true && !seen.has(run.id));
+}
 
 export interface OrchestratorCounters {
   /** Active runs that are not waiting on input (created/running/paused/interrupted). */

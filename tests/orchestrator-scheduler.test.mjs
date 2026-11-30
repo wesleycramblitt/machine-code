@@ -10,7 +10,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { runnableIssues, orchestratorCounters } from "../dist/orchestration/scheduler.js";
+import { runnableIssues, orchestratorCounters, modelExhaustionRun } from "../dist/orchestration/scheduler.js";
 
 function issue(slug, kind, status, extra = {}) {
   return {
@@ -66,6 +66,27 @@ describe("runnableIssues", () => {
     assert.deepEqual(
       orchestratorCounters([run("r1", "x", "blocked"), run("r2", "y", "running")]),
       { running: 1, awaiting: 0, failed: 1 },
+    );
+  });
+});
+
+describe("modelExhaustionRun", () => {
+  const exhausted = (id) => ({ id, exhaustedModels: true, status: "failed" });
+
+  it("finds an orchestrator run that exhausted every model", () => {
+    assert.equal(modelExhaustionRun([run("r1", "x", "failed"), exhausted("r2")], ["r1", "r2"])?.id, "r2");
+  });
+
+  it("ignores runs outside the ledger and ordinary failures", () => {
+    assert.equal(modelExhaustionRun([exhausted("r2")], ["r1"]), undefined);
+    assert.equal(modelExhaustionRun([run("r2", "x", "failed")], ["r2"]), undefined);
+  });
+
+  it("does not re-trigger on an exhaustion that already stopped the orchestrator", () => {
+    assert.equal(modelExhaustionRun([exhausted("r2")], ["r2"], ["r2"]), undefined);
+    assert.equal(
+      modelExhaustionRun([exhausted("r2"), exhausted("r3")], ["r2", "r3"], ["r2"])?.id,
+      "r3",
     );
   });
 });

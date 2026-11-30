@@ -1857,6 +1857,10 @@ export async function runTui(): Promise<void> {
     changed: () => {
       if (!s.newRunInsert) draw();
     },
+    onModelExhaustion: (_repoRoot, run) =>
+      notify(
+        `orchestrator stopped: run ${run.id.slice(-8)} exhausted all models — check tier/tier2 and provider keys before restarting`,
+      ),
   });
   // Repos left active by a previous session resume scheduling on open.
   for (const repoRoot of listProjects(l.home)) {

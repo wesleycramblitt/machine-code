@@ -22,14 +22,17 @@
  *
  * Stop is passive: clearing the store flag ends the ticks, and running
  * children are ordinary tracked `run` processes that finish on their own.
+ * One exception is the model-exhaustion circuit breaker: when an owned run
+ * finds no eligible model in either tier, the loop clears the flag itself —
+ * otherwise it would re-dispatch issue after issue into the same dead end.
  */
 import { layout } from "../paths.js";
 import { listIssues } from "../plan/issues.js";
 import type { Issue } from "../plan/issues.js";
 import { agentForIssue, runItemId } from "../plan/lifecycle.js";
 import { overlapFootprints } from "../plan/overlap.js";
-import { listAllRuns } from "../state/runs.js";
-import { freeSlots, runnableIssues } from "./scheduler.js";
+import { listAllRuns, type RunSummary } from "../state/runs.js";
+import { freeSlots, modelExhaustionRun, runnableIssues } from "./scheduler.js";
 import { readOrchestratorState, updateOrchestratorState, type OrchestratorSettings } from "./store.js";
 
 /** Tick cadence: a fast beat beside the TUI's 1s repaint interval. */
@@ -52,6 +55,8 @@ export interface OrchestratorServices {
   launch: (args: string[], repoRoot: string) => boolean;
   /** Optional UI hook, called when a tick started runs or adopted ledger ids. */
   changed?: () => void;
+  /** Optional UI hook when the loop stops itself after total model exhaustion. */
+  onModelExhaustion?: (repoRoot: string, run: RunSummary) => void;
 }
 
 export interface OrchestratorLoop {
@@ -107,6 +112,7 @@ export function createOrchestratorLoop(services: OrchestratorServices): Orchestr
       const now = Date.now();
       const runs = listAllRuns(services.home).filter((run) => run.repoRoot === repoRoot);
       const ledger = new Set(state.startedRunIds);
+
       let pendingSlugs = pending.get(repoRoot);
       if (!pendingSlugs) {
         pendingSlugs = new Map();
@@ -132,6 +138,23 @@ export function createOrchestratorLoop(services: OrchestratorServices): Orchestr
       }
       if (adopted.length > 0) updateOrchestratorState(repo, { appendRunIds: adopted });
       for (const id of adopted) ledger.add(id);
+
+      // Circuit breaker: a single run with no model left to try (primary tier
+      // and the fallback tier both exhausted) is enough. Check after adoption
+      // so even a run that failed before its record was adopted stops this
+      // tick, rather than costing one more dispatch on the next pass.
+      const exhausted = modelExhaustionRun(runs, [...ledger], state.acknowledgedExhaustionRunIds);
+      if (exhausted) {
+        updateOrchestratorState(repo, {
+          active: false,
+          appendExhaustionRunIds: [exhausted.id],
+        });
+        watched.delete(repoRoot);
+        if (watched.size === 0) stopTimer();
+        services.onModelExhaustion?.(repoRoot, exhausted);
+        services.changed?.();
+        return;
+      }
 
       // In-flight dispatches count as started (footprint rule, queue dedup)
       // and hold a slot until their run record lands.
