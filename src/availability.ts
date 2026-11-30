@@ -219,6 +219,18 @@ export function classifyError(error: unknown, status?: number): ClassifiedError 
       needsAuth: false,
     };
   }
+  // OpenRouter workspace guardrails (e.g. ZDR / data-policy rules) can filter
+  // out every endpoint for one model while other models remain routable. The
+  // model itself is fine — rotate to another one instead of treating the 404
+  // as a dead model and permanently vetoing it.
+  if (
+    msg.includes("zdr violation") ||
+    msg.includes("zdr-violation") ||
+    msg.includes("endpoints out of") ||
+    (msg.includes("guardrail") && msg.includes("endpoint"))
+  ) {
+    return { kind: "missing-model", message: msg, retryable: true, cooldownMs: 0, target: "model", disableProvider: false, needsAuth: false };
+  }
   // Missing/deprecated model. Permanent: the row should not come back on the
   // next refresh — record a veto instead of retrying it forever.
   if (code === 404 || msg.includes("model not found") || msg.includes("does not exist") || msg.includes("deprecated")) {

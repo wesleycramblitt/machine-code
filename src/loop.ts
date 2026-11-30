@@ -334,7 +334,13 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
    */
   const isFreeRow = (row: { providerID: string; free?: boolean; pricing: { input: number; output: number } }): boolean =>
     row.providerID !== "ollama" && (row.free === true || (row.pricing.input === 0 && row.pricing.output === 0));
-  const isFreeMode = (): boolean => input.machine.selection.freeCloudModelsEnabled === true;
+  // Free-retry semantics belong to the run's tier, not to the paid-tier
+  // selection gate. `free_cloud_models_enabled` only allows paid runs to pick
+  // free rows; a `--tier free` / orchestrator tier=free run is free even when
+  // that flag is off (select.ts:230). Without this, a free run that hits a
+  // non-retryable, permanent model error fails instead of rotating.
+  const isFreeMode = (): boolean =>
+    input.tier === "free" || input.machine.selection.freeCloudModelsEnabled === true;
   const isProviderWideHardError = (classified: ReturnType<typeof classifyError>): boolean => {
     if (classified.kind === "rate-limit-provider") return true;
     if (classified.kind === "funds" || classified.kind === "quota") {
