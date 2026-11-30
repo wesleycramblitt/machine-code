@@ -97,6 +97,14 @@ async function syncFromRemote(topRoot: string): Promise<void> {
   }
 }
 
+/**
+ * Statuses an explicit `run --item` may start an engineer run from. `blocked`
+ * is a human override: a human asked for this run by name. The orchestrator
+ * still excludes blocked issues (runnableIssues uses ENGINEER_WORK_STATUSES).
+ */
+export function canEngineerRunIssue(status: string): boolean {
+  return status === "blocked" || (ENGINEER_WORK_STATUSES as readonly string[]).includes(status);
+}
 
 export async function cmdRun(argv: string[]): Promise<number> {
   // Bare --worktree predates the true|false value; treat it as --worktree true.
@@ -202,8 +210,10 @@ export async function cmdRun(argv: string[]): Promise<number> {
     if (issueAgent === "reference" && issue.status !== "todo") {
       fail(`issue ${itemSlug} is ${issue.status}; reference works from todo`);
     }
-    // Engineer: work from todo, a failed attempt, or a legacy blocked state.
-    if (issueAgent === "engineer" && !(ENGINEER_WORK_STATUSES as readonly string[]).includes(issue.status)) {
+    // Engineer: work from todo, a failed attempt, or a blocked issue when the
+    // human explicitly asked for it with --item. The orchestrator still
+    // refuses blocked issues (runnableIssues uses ENGINEER_WORK_STATUSES).
+    if (issueAgent === "engineer" && !canEngineerRunIssue(issue.status)) {
       fail(`issue ${itemSlug} is ${issue.status}; engineer works from todo or a failed-gates/review state`);
     }
     // Engineer: dependencies serialize same-file sequences. Building before
@@ -1303,11 +1313,18 @@ export async function cmdRun(argv: string[]): Promise<number> {
     } else {
       // A hard-blocked run (no gate failure to retry) is terminal until a
       // human unblocks it: move the issue to blocked/ so the orchestrator
-      // stops re-dispatching it. Skip when the status transitions earlier in
-      // this run already rerouted it to a retryable directory such as
-      // failed-gates.
+      // stops re-dispatching it. Two exceptions: an earlier transition may
+      // already have rerouted it to a retryable directory (failed-gates), and
+      // model/provider exhaustion is infrastructure, not an issue-level
+      // blocker — leave the issue runnable instead of punishing it for a
+      // transient provider failure.
       const issue = findIssue(l, itemSlug);
-      if (issue && (issue.kind === "features" || issue.kind === "bugs") && issue.status !== "failed-gates") {
+      if (
+        issue &&
+        (issue.kind === "features" || issue.kind === "bugs") &&
+        issue.status !== "failed-gates" &&
+        recorder.current.exhaustedModels !== true
+      ) {
         moveIssue(l, issue.slug, "blocked");
       }
     }
@@ -1831,13 +1848,14 @@ export async function cmdResume(id: string | undefined, argv: string[]): Promise
         moveIssue(l2, resumeIssue.slug, "failed-gates");
       }
     } else if (resumeIssue.kind === "features" || resumeIssue.kind === "bugs") {
-      // A hard-blocked run (no gate failure to retry) is terminal until a
-      // human unblocks it: move the issue to blocked/ so the orchestrator
-      // stops re-dispatching it. Skip when the status transitions earlier in
-      // this run already rerouted it to a retryable directory such as
-      // failed-gates.
+      // Same rule as the direct path: park issues that need a human, but not
+      // ones blocked by model/provider exhaustion (see above).
       const resumed = findIssue(l2, resumeIssue.slug);
-      if (resumed && resumed.status !== "failed-gates") {
+      if (
+        resumed &&
+        resumed.status !== "failed-gates" &&
+        recorder.current.exhaustedModels !== true
+      ) {
         moveIssue(l2, resumeIssue.slug, "blocked");
       }
     }

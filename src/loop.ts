@@ -19,7 +19,7 @@ import { createAssistantMessageEventStream, type Api, type AssistantMessage, typ
 import { effectiveOutputCeiling, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_OLLAMA_FIRST_TOKEN_TIMEOUT_MS, type MachineConfig } from "./config.js";
 import { estimateCallCost } from "./catalogue/scoring.js";
 import { estimateTokens, pickWithContext, providerMultiplier, relaxPinForFailure, resolveSelectionContext } from "./select.js";
-import { applyClassification, classifyError, loadAvailability, saveAvailability } from "./availability.js";
+import { applyClassification, classifyError, isProviderWideLimit, loadAvailability, saveAvailability } from "./availability.js";
 import { fundedProviderIds } from "./data.js";
 import type { CatalogueRow } from "./catalogue/types.js";
 import type { AgentDef, AgentName } from "./agents.js";
@@ -344,17 +344,7 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
   const isProviderWideHardError = (classified: ReturnType<typeof classifyError>): boolean => {
     if (classified.kind === "rate-limit-provider") return true;
     if (classified.kind === "funds" || classified.kind === "quota") {
-      const msg = classified.message;
-      return (
-        msg.includes("organization") ||
-        msg.includes("account") ||
-        msg.includes("quota") ||
-        msg.includes("monthly") ||
-        msg.includes("plan limit") ||
-        msg.includes("workspace") ||
-        msg.includes("provider-wide") ||
-        msg.includes("provider wide")
-      );
+      return isProviderWideLimit(classified.message);
     }
     return false;
   };

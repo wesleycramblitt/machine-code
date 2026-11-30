@@ -123,6 +123,29 @@ export function markNeedsAuth(state: AvailabilityState, providerId: string): voi
   state.providers[providerId] = { ...(state.providers[providerId] ?? {}), needsAuth: true };
 }
 
+/**
+ * Whether an error describes an account/provider-wide limit rather than a
+ * single model's upstream limit. OpenRouter remediation hints link to
+ * `.../workspaces/default/byok` and mention "add your own provider key" for a
+ * per-model rate limit; the URL and the hint must not escalate scope.
+ */
+export function isProviderWideLimit(message: string): boolean {
+  const text = message
+    .toLowerCase()
+    .replace(/https?:\/\/\S+/g, " ")
+    .replace(/\bbyok\b/g, " ");
+  return (
+    /(?:organization|account|workspace)\s+(?:rate[- ]?limit|quota|limit|budget|plan)/.test(text) ||
+    /(?:rate[- ]?limit|quota|budget)\s+(?:on|for)\s+(?:the\s+)?(?:organization|account|workspace)/.test(text) ||
+    text.includes("quota exceeded") ||
+    text.includes("monthly limit") ||
+    text.includes("plan limit") ||
+    text.includes("provider rate limit") ||
+    text.includes("provider-wide") ||
+    text.includes("provider wide")
+  );
+}
+
 /** Classify a provider error. */
 export function classifyError(error: unknown, status?: number): ClassifiedError {
   const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
@@ -171,18 +194,9 @@ export function classifyError(error: unknown, status?: number): ClassifiedError 
     msg.includes("tokens per")
   ) {
     // "Provider returned error" is OpenRouter's generic wrapper for an
-    // upstream model failure. It is not a provider-wide limit. Only explicit
-    // account/plan/workspace limits mark the whole provider.
-    const isProvider =
-      msg.includes("organization") ||
-      msg.includes("account") ||
-      msg.includes("quota") ||
-      msg.includes("monthly") ||
-      msg.includes("plan limit") ||
-      msg.includes("workspace") ||
-      msg.includes("provider rate limit") ||
-      msg.includes("provider-wide") ||
-      msg.includes("provider wide");
+    // upstream model failure. Only an explicit account/plan/workspace limit
+    // marks the whole provider; BYOK/workspace URLs in the hint do not.
+    const isProvider = isProviderWideLimit(msg);
     return {
       kind: isProvider ? "rate-limit-provider" : "rate-limit-model",
       message: msg,

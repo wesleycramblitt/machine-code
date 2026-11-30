@@ -470,7 +470,9 @@ export async function runIssueBuild(
   if (result.status === "blocked" || result.status === "failed") {
     if (result.lastGateFailure) {
       moveIssue(l, slug, "failed-gates");
-    } else {
+    } else if (recorder.current.exhaustedModels !== true) {
+      // Model/provider exhaustion is infrastructure, not an issue-level
+      // blocker: leave it runnable so it can be retried.
       moveIssue(l, slug, "blocked");
     }
   }
