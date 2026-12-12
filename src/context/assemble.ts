@@ -11,7 +11,7 @@
  * ancestor, or the composer.
  */
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Layout } from "../paths.js";
 import { packageDataDir } from "../data.js";
@@ -148,6 +148,65 @@ function readFileText(file: string): { text: string; warning?: string } | null {
     return { text: readFileSync(file, "utf8") };
   } catch {
     return null;
+  }
+}
+
+/** Directories that are never inlined from an external folder mount. */
+const SKIPPED_DIRS = new Set([".git", "node_modules", ".machine_code"]);
+
+/**
+ * Recursively collect a directory mount's files as mount-relative paths,
+ * skipping `.git`, `node_modules`, and `.machine_code`. A directory's
+ * canonical entry doc merges into the directory instead of inlining twice:
+ * `index.md` wins, else `src/<name>.md` serves as the entry (and its `src/`
+ * dir is not descended further). Root files always inline as themselves.
+ */
+function folderFiles(root: string, dir = root, relDir = ""): string[] {
+  const files: string[] = [];
+  let entries: string[];
+  try {
+    entries = readdirSync(dir);
+  } catch {
+    return files;
+  }
+  const name = relDir.split(sep).pop() ?? "";
+  let skipSrc = false;
+  if (dir !== root && name) {
+    const hasIndex = entries.includes("index.md");
+    const srcEntry = join("src", `${name}.md`);
+    if (hasIndex) {
+      if (statIsFile(join(dir, "index.md"))) {
+        files.push(relDir ? join(relDir, "index.md") : "index.md");
+      }
+    } else if (statIsFile(join(dir, srcEntry))) {
+      files.push(relDir ? join(relDir, srcEntry) : srcEntry);
+      skipSrc = true;
+    }
+  }
+  for (const entry of entries.sort()) {
+    if (entry === "index.md" || (entry === "src" && skipSrc)) continue;
+    const abs = join(dir, entry);
+    let st;
+    try {
+      st = statSync(abs);
+    } catch {
+      continue;
+    }
+    if (st.isDirectory()) {
+      if (SKIPPED_DIRS.has(entry)) continue;
+      files.push(...folderFiles(root, abs, relDir ? join(relDir, entry) : entry));
+    } else if (st.isFile()) {
+      files.push(relDir ? join(relDir, entry) : entry);
+    }
+  }
+  return files;
+}
+
+function statIsFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
   }
 }
 
@@ -386,6 +445,38 @@ export async function assembleContext(input: AssembleInput): Promise<ContextBund
           band: 1,
           warning: `included external ${name} is not a valid mounted descriptor`,
         });
+        continue;
+      }
+      if (mount.isFolder) {
+        // Folder mount: inline every file as its own numbered external block
+        // with the mount-relative path as its header, so the agent can locate
+        // each source inside the mounted repo. `.git`, `node_modules`, and
+        // `.machine_code` are skipped; a directory's canonical entry doc
+        // (index.md, src/<name>.md) is merged rather than inlined twice.
+        for (const rel of folderFiles(mount.source)) {
+          const file = join(mount.source, rel);
+          const read = readFileText(file);
+          if (!read) {
+            pending.push({
+              kind: "external",
+              origin: "explicit",
+              ref: `${name}/${rel}`,
+              depth: 0,
+              body: "",
+              band: 1,
+              warning: `included external ${name} file ${rel} is unreadable`,
+            });
+            continue;
+          }
+          pending.push({
+            kind: "external",
+            origin: "explicit",
+            ref: `${name}/${rel}`,
+            depth: 0,
+            body: `[source: ${name}/${rel}]\n${read.text}`,
+            band: 1,
+          });
+        }
         continue;
       }
       const read = readFileText(mount.source);
