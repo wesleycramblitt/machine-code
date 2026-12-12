@@ -14,9 +14,9 @@ import {
   recentEditEvents, progress, selected, statusColor, stripAnsi, trunc, visible,
   wrapText, wrapTokenList,
 } from "../../format.js";
-import {
+import describeToolSentence, {
   bodyClip, describeTimelineEvent, describeToolArgs, describeToolBody, isTimelineEvent,
-  waitingForRun, type TimelineEventLike,
+  toolResultReason, waitingForRun, type TimelineEventLike,
 } from "../../timeline.js";
 import { scrollLines, selectableLines } from "../../scroll.js";
 import { contextUsage, readContextManifest, relatedRuns, thinkingChunks, touchedPaths, type ThinkingChunk } from "../../../report/run.js";
@@ -604,15 +604,17 @@ function renderToolCallBlock(
   const args = (start.args ?? (start as { call?: { args?: unknown } }).call?.args) as Record<string, unknown> | undefined;
   const human = describeToolArgs(tool, args ?? undefined);
   const running = completion === undefined;
-  // Header band: charcoal keeps tool work readable apart from purple model
-  // calls; name, outcome, and duration keep their tones.
+  // Header band opens with one plain-language sentence naming the call and
+  // its object(s), so the timeline reads like prose; name, outcome, and
+  // duration keep their tones. DescribeToolSentence is the shared helper the
+  // overview activity tail uses, so both views agree.
   eventLines.push(
     background(
       fit(
-        `${!running && isEdit ? `${G}✎ ` : `${Y}⚡ `}${GR}${time}${R} ${B}${W}${tool}${R}` +
+        `${!running && isEdit ? `${G}✎ ` : `${Y}⚡ `}${GR}${time}${R} ${W}${describeToolSentence(tool, args, running ? {} : { isError: !!completion!.isError, error: completion!.isError ? toolResultReason(completion!) : undefined })}${R}` +
           (running
-            ? ` ${Y}running…${streamDots()}${R}`
-            : ` ${completion!.isError ? `${RED}ERR${R}` : `${G}ok${R}`}${typeof completion!.durationMs === "number" ? ` ${D}${completion!.durationMs}ms${R}` : ""}`),
+            ? ` ${D}running…${streamDots()}${R}`
+            : `  ${B}${completion!.isError ? `${RED}ERR${R}` : `${G}ok${R}`}${R}${typeof completion!.durationMs === "number" ? ` ${D}${completion!.durationMs}ms${R}` : ""}`),
         cols,
       ),
       PANEL_BG,

@@ -126,6 +126,110 @@ export function describeToolArgs(tool: string, args: Record<string, unknown> | n
   }
 }
 
+/** Options for describeToolSentence. */
+export interface ToolSentenceOpts {
+  /** True when the call is still running (no completion yet). */
+  running?: boolean;
+  /** True when the call failed; the sentence then reads "failed to …". */
+  isError?: boolean;
+  /** Short failure reason appended after ": " on error sentences. */
+  error?: string;
+}
+
+/** File paths from a single `path` argument or a `files[]` argument list. */
+function argPaths(args: Record<string, unknown> | null | undefined): string[] {
+  if (!args) return [];
+  if (Array.isArray(args.files)) {
+    return args.files.map((f) => (typeof f.path === "string" && f.path.trim() ? f.path.trim() : "?"));
+  }
+  return typeof args.path === "string" && args.path.trim() ? [args.path.trim()] : [];
+}
+
+/** One compact value-string from args, "" when absent. */
+function argValue(args: Record<string, unknown> | null | undefined, ...keys: string[]): string {
+  if (!args) return "";
+  return keys
+    .map((k) => args[k])
+    .filter((v) => typeof v === "string" || typeof v === "number")
+    .join(" ")
+    .trim();
+}
+
+/**
+ * One plain-language sentence for a single tool call, ready to render on a
+ * header line (ANSI-free). The run-detail tool header and the overview
+ * activity tail both use this so they always agree. Examples: "read
+ * src/foo.ts#bar", "edited 2 files: src/a.ts, src/b.ts", "ran build", and
+ * "failed to read src/foo.ts: not found" when the call failed. Runs are
+ * prefixed "⚡", writes/edits "✎", by the caller.
+ */
+export default function describeToolSentence(
+  tool: string,
+  args: Record<string, unknown> | null | undefined,
+  opts?: ToolSentenceOpts,
+): string {
+  const verb = (action: string): string => (opts?.isError ? `failed to ${action}` : action);
+  const paths = argPaths(args);
+  const pathList = (): string =>
+    paths.length === 0 ? "?" : paths.length === 1 ? paths[0]! : `${paths.length} files: ${paths.join(", ")}`;
+
+  let sentence: string;
+  switch (tool) {
+    case "read":
+      sentence = verb(`read ${describeToolArgs("read", args) || "?"}`);
+      break;
+    case "write":
+      sentence = verb(`wrote ${pathList()}`);
+      break;
+    case "edit":
+      sentence = verb(`edited ${pathList()}`);
+      break;
+    case "command":
+      sentence = verb(`ran ${argValue(args, "name") || argValue(args, "action") || "command"}`);
+      break;
+    case "inspect":
+      sentence = verb(`inspected ${argValue(args, "query") || argValue(args, "path") || "…"}`);
+      break;
+    case "search":
+      sentence = verb(`searched for ${argValue(args, "pattern") || "…"}`);
+      break;
+    case "map":
+      sentence = verb(`mapped ${argValue(args, "action") || "overview"}`);
+      break;
+    case "context":
+      sentence = verb(`context ${argValue(args, "action")}`.trim());
+      break;
+    case "skill":
+      sentence = argValue(args, "action") === "list" ? verb("listed skills") : verb(`showed skill ${argValue(args, "name") || "…"}`);
+      break;
+    case "artifact":
+      sentence = verb(`artifact ${argValue(args, "action")}`.trim());
+      break;
+    case "ask":
+      sentence = verb(`asked: ${argValue(args, "question") || "…"}`);
+      break;
+    case "pr":
+      sentence = verb(`pr ${argValue(args, "action")}`.trim());
+      break;
+    default: {
+      const detail = describeToolArgs("", args) || "…";
+      sentence = opts?.isError ? `failed to ${tool} called with ${detail}` : `${tool} called with ${detail}`;
+      break;
+    }
+  }
+  if (opts?.isError && opts.error) sentence = `${sentence}: ${opts.error}`;
+  return sentence;
+}
+
+/** First non-empty line of a tool result, as a short failure reason. */
+export function toolResultReason(event: TimelineEventLike): string | undefined {
+  const result = (event as { result?: unknown }).result ?? (event as { error?: unknown }).error;
+  const raw = typeof result === "string" ? result : result !== null && typeof result === "object" ? JSON.stringify(result) : "";
+  const plain = raw.replace(/\u001b\[[0-9;]*m/g, "").trim();
+  const line = plain.split("\n").map((l) => l.trim()).find((l) => l.length > 0);
+  return line ? line.slice(0, 90) : undefined;
+}
+
 /**
  * Clip one argument value for the key: value body: strings flatten to a
  * single line (long ones keep a size note), arrays and objects preview the
@@ -292,11 +396,14 @@ export function describeTimelineEvent(event: TimelineEventLike): string {
       return `${text(event.provider)}/${text(event.model)} ${text(event.stopReason)} · ${num(usage.totalTokens)} tok`;
     }
     case "tool_call_start": {
-      const human = describeToolArgs(text(event.tool), (event.args ?? (event as { call?: { args?: unknown } }).call?.args) as Record<string, unknown> | undefined);
-      return human ? `${text(event.tool)} ${human}` : text(event.tool);
+      const args = (event.args ?? (event as { call?: { args?: unknown } }).call?.args) as Record<string, unknown> | undefined;
+      return describeToolSentence(text(event.tool), args);
     }
     case "tool_call":
-      return `${text(event.tool)} ${event.isError ? "ERROR" : "ok"}`;
+      return describeToolSentence(text(event.tool), (event.args ?? (event as { call?: { args?: unknown } }).call?.args) as Record<string, unknown> | undefined, {
+        isError: !!event.isError,
+        error: event.isError ? toolResultReason(event) : undefined,
+      });
     case "gates":
       return `gates ${event.passed ? "PASS" : "FAIL"}`;
     case "commit_created":
