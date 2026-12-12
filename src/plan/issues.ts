@@ -315,6 +315,25 @@ function stripQuotes(value: string): string {
   return value;
 }
 
+/** An external dep address: `ext:<mount>/<slug>` naming a remote issue in a
+ * mounted repo (see `.external/` descriptors). The mount is a repo mount with
+ * a `.machine_code/` tree; the slug is that repo's (unrelated to this repo's).
+ * The address must survive the parse/serialize round-trip verbatim. */
+const EXTERNAL_DEP_RE = /^ext:([A-Za-z0-9-]+)\/(.+)$/;
+
+/** True when the string is an `ext:<mount>/<slug>` external dependency. */
+export function isExternalDep(dep: string): boolean {
+  return EXTERNAL_DEP_RE.test(dep);
+}
+
+/** Split an external dep address into `{ mount, slug }`, or null when it is
+ * not an `ext:` address. Read-only resolution against the mounted repo's
+ * `.machine_code/` tree is the caller's job (never a scheduling gate). */
+export function parseExternalDep(dep: string): { mount: string; slug: string } | null {
+  const match = EXTERNAL_DEP_RE.exec(dep);
+  return match ? { mount: match[1]!, slug: match[2]! } : null;
+}
+
 export function parseIssueFile(text: string): { front: Record<string, unknown>; body: string } {
   // Legacy `---` TOML front-matter: still reads, never written.
   const legacy = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(text);
@@ -360,7 +379,11 @@ function toSlugs(value: unknown): string[] {
   return raw
     .map((entry) => entry.trim())
     .filter((entry) => entry.length > 0 && !/^(undefined|null)$/i.test(entry))
-    .map((entry) => slugify(entry))
+    // External addresses (`ext:<mount>/<slug>`) name a remote issue in a
+    // mounted repo; they must survive the parse/serialize round-trip
+    // verbatim, so they skip slugification (slugify would mangle the `:` and
+    // `/` into dashes). Everything else stays a local issue slug.
+    .map((entry) => (isExternalDep(entry) ? entry : slugify(entry)))
     .filter(Boolean);
 }
 

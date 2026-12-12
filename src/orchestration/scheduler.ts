@@ -23,7 +23,7 @@
 import type { RunSummary } from "../state/run-schema.js";
 import { isActiveStatus } from "../state/run-schema.js";
 import type { Issue, IssueKind } from "../plan/issues.js";
-import { ENGINEER_WORK_STATUSES } from "../plan/issues.js";
+import { ENGINEER_WORK_STATUSES, isExternalDep } from "../plan/issues.js";
 import { runItemId } from "../plan/lifecycle.js";
 import { overlapFootprints } from "../plan/overlap.js";
 import type { OrchestratorSettings } from "./store.js";
@@ -139,8 +139,17 @@ export function runnableIssues(
       }
       // `depends:` satisfied exactly like `unmetDepends` (src/tasks/issue.ts:63):
       // the dependency landed (`done`) or is a researched idea; renamed or
-      // deleted dependencies must not block work forever.
-      if (issue.depends.some((dep) => dep !== issue.slug && known.has(dep) && !satisfied.has(dep))) return false;
+      // deleted dependencies must not block work forever. An ext:<mount>/<slug>
+      // dep names a remote issue in a mounted repo — resolved read-only there,
+      // never a scheduling gate, never blocking (it is always unknown here).
+      // Remote issues never share this repo's branch/worktree (footprint rule).
+      if (
+        issue.depends.some(
+          (dep) =>
+            !isExternalDep(dep) && dep !== issue.slug && known.has(dep) && !satisfied.has(dep),
+        )
+      )
+        return false;
       // Already being worked, or its files overlap a running orchestrator issue.
       if (activeItems.has(issue.slug)) return false;
       return overlapFootprints(issue.files, runningFootprints).length === 0;
