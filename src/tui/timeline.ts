@@ -382,18 +382,20 @@ export function describeTimelineEvent(event: TimelineEventLike): string {
   const type = String(event.type ?? "event");
   switch (type) {
     case "run_start":
-      return `start ${text(event.agent)}${event.mode ? `/${text(event.mode)}` : ""}`;
+      return `a ${text(event.agent)} run started${event.mode ? ` in ${text(event.mode)} mode` : ""}`;
     case "agent_config":
-      return "agent config";
+      return "the agent configuration was applied to this run";
     case "context_assembled":
-      return `context ${num(event.chars)} chars`;
+      return `the context was assembled from ${num(event.chars)} characters`;
     case "model_select":
-      return event.error ? `select error ${text(event.error)}` : `select ${text(event.key)}`;
+      return event.error
+        ? `selecting a model failed with: ${text(event.error)}`
+        : `the model ${text(event.key)} was selected for this attempt`;
     case "model_request":
-      return `input ${num(event.messages)} msg · ${num(event.chars)} chars`;
+      return `a request ${num(event.messages)} messages long was sent with ${num(event.chars)} characters of input`;
     case "model_call_end": {
       const usage = (event.usage ?? {}) as { totalTokens?: unknown };
-      return `${text(event.provider)}/${text(event.model)} ${text(event.stopReason)} · ${num(usage.totalTokens)} tok`;
+      return `the ${text(event.provider)} model call returned with reason ${text(event.stopReason)} after ${num(usage.totalTokens)} tokens`;
     }
     case "tool_call_start": {
       const args = (event.args ?? (event as { call?: { args?: unknown } }).call?.args) as Record<string, unknown> | undefined;
@@ -404,62 +406,77 @@ export function describeTimelineEvent(event: TimelineEventLike): string {
         isError: !!event.isError,
         error: event.isError ? toolResultReason(event) : undefined,
       });
-    case "gates":
-      return `gates ${event.passed ? "PASS" : "FAIL"}`;
+    case "gates": {
+      const results = Array.isArray(event.results)
+        ? (event.results as Array<{ passed?: boolean; command?: string }>)
+        : [];
+      const failed = results.filter((gate) => gate.passed !== true);
+      if (event.passed) return "all acceptance gates passed";
+      const first = failed.map((gate) => text(gate.command)).find((name) => name) ?? "an unknown command";
+      return failed.length > 1
+        ? `${failed.length} acceptance gates failed, starting with ${first}`
+        : `the acceptance gate ${first} failed`;
+    }
     case "commit_created":
-      return `commit ${text(event.sha).slice(0, 8)}`;
+      return `the commit ${text(event.sha).slice(0, 8)} was created`;
     case "branch_pushed":
-      return `push ${text(event.branch)}${event.pushed === false ? " (failed)" : ""}`;
+      return event.pushed === false
+        ? `the branch ${text(event.branch)} failed to push`
+        : `the branch ${text(event.branch)} was pushed`;
     case "merge_started":
-      return `merging ${text(event.branch)}`;
+      return `the merge of branch ${text(event.branch)} started`;
     case "merge_lock_wait":
-      return "waiting for merge lock";
+      return "the merge is waiting for the merge lock";
     case "merge_locked":
-      return `merge lock held ${num(event.waitMs)}ms`;
+      return `the merge held the lock for ${num(event.waitMs)}ms`;
     case "merge_step":
-      return `${text(event.what)} ${event.ok ? "ok" : "FAIL"} · ${num(event.durationMs)}ms`;
+      return event.ok
+        ? `the ${text(event.what)} step of the merge succeeded in ${num(event.durationMs)}ms`
+        : `the ${text(event.what)} step of the merge failed after ${num(event.durationMs)}ms`;
     case "main_build_started":
-      return "rebuilding main";
+      return "rebuilding the main branch started";
     case "main_build_finished":
-      return `main build ${event.ok ? "ok" : "FAIL"} · ${num(event.durationMs)}ms`;
+      return event.ok
+        ? `the main build succeeded in ${num(event.durationMs)}ms`
+        : `the main build failed after ${num(event.durationMs)}ms`;
     case "merge_completed":
-      return `merged ${text(event.branch)}`;
+      return `the merge of branch ${text(event.branch)} completed`;
     case "merge_failed":
-      return `merge failed${event.detail ? ` — ${text(event.detail)}` : ""}`;
+      return `the merge failed${event.detail ? `: ${text(event.detail)}` : ""}`;
     case "branch_merged":
-      return `branch merged ${text(event.branch)}`;
+      return `the branch ${text(event.branch)} was merged`;
     case "error_classified":
-      return `error ${text(event.kind)}${event.message ? ` — ${text(event.message)}` : ""}`;
+      return `an error of kind ${text(event.kind)} was classified${event.message ? `: ${text(event.message)}` : ""}`;
     case "malformed_tool_call":
-      return `malformed tool call ${text(event.model)}`;
+      return `the ${text(event.model)} model produced a malformed tool call`;
     case "retry":
-      return `retry ${text(event.failedModel)}`;
+      return `the run retried after ${text(event.failedModel)} failed`;
     case "control":
-      return `control ${text(event.action)}`;
+      return `the run received the ${text(event.action)} control action`;
     case "run_end":
-      return `end ${text(event.status)}`;
+      return `the run ended with status ${text(event.status)}`;
     case "run_summary":
-      return `summary ${text(event.stopReason)}`;
+      return `the person-written summary for this run${event.stopReason ? `, recorded as ${text(event.stopReason)}` : ""} is below`;
     case "turn_cap":
-      return `turn cap ${num(event.turns)}`;
+      return `the run stopped because it reached its limit of ${num(event.turns)} turns`;
     case "budget_exhausted":
-      return `budget exhausted ${num(event.totalTokens)} tok`;
+      return `the run stopped because it used its full ${num(event.totalTokens)}-token budget`;
     case "loop_blocked":
       return event.reason === "no-progress"
-        ? "loop blocked no progress"
+        ? "the loop stopped because the run made no progress"
         : event.reason === "next-required"
-          ? "loop blocked no next action"
+          ? "the loop stopped because the run recorded no next action"
           : event.reason === "plan-required"
-            ? "loop blocked no build plan"
-            : `loop blocked ${text(event.tool)}`;
+            ? "the loop stopped because the run recorded no build plan"
+            : `the loop stopped because the ${text(event.tool)} tool blocked`;
     case "child_spawned":
-      return `child spawned`;
+      return "a child run was spawned to handle part of the work";
     case "child_completed":
-      return `child completed`;
+      return "the child run finished and handed its result back";
     case "build_outcome":
-      return `build ${text(event.outcome)}`;
+      return `the build ended with outcome ${text(event.outcome)}`;
     default:
-      return type;
+      return `the ${type} event occurred`;
   }
 }
 
