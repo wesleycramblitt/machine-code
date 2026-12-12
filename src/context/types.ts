@@ -15,6 +15,7 @@ export type ContextKind =
   | "reference"
   | "issue"
   | "file"
+  | "external"
   | "skill"
   | "tool"
   | "script"

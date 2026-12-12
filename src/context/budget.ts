@@ -92,8 +92,8 @@ export function charsToTokens(chars: number): number {
 
 /**
  * Map a context kind onto its budget section. Sections mirror the composer
- * exclusion sections 1:1: `files` counts only `kind:file`, never knowledge or
- * references. Unknown kinds fall into `files`.
+ * exclusion sections 1:1: `files` counts `kind:file` and `kind:external`,
+ * never knowledge or references. Unknown kinds fall into `files`.
  */
 export function sectionForKind(kind: ContextKind | string): ContextSection {
   switch (kind) {
@@ -115,6 +115,7 @@ export function sectionForKind(kind: ContextKind | string): ContextSection {
     case "task":
       return "parents";
     case "file":
+    case "external":
     default:
       return "files";
   }
