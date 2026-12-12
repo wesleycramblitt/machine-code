@@ -37,6 +37,7 @@ const STATUS_RANK: Record<RunStatus, number> = {
   created: 6,
   completed: 7,
   cancelled: 8,
+  question: 9,
 };
 
 export function sortRuns(runs: readonly RunSummary[], key: SortKey): RunSummary[] {
