@@ -132,7 +132,7 @@ export function describeToolArgs(tool: string, args: Record<string, unknown> | n
  * first entries with a count. Returns undefined for empty or absent values
  * so the line is skipped entirely.
  */
-function bodyClip(value: unknown): string | undefined {
+export function bodyClip(value: unknown): string | undefined {
   if (typeof value === "string") {
     const flat = value.replace(/\s+/g, " ").trim();
     if (!flat) return undefined;

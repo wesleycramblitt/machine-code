@@ -15,7 +15,7 @@ import {
   wrapText, wrapTokenList,
 } from "../../format.js";
 import {
-  describeTimelineEvent, describeToolArgs, describeToolBody, isTimelineEvent,
+  bodyClip, describeTimelineEvent, describeToolArgs, describeToolBody, isTimelineEvent,
   waitingForRun, type TimelineEventLike,
 } from "../../timeline.js";
 import { scrollLines, selectableLines } from "../../scroll.js";
@@ -440,9 +440,12 @@ function renderModelCallBlock(
 }
 
 /**
- * Pull the human text out of a tool result: plain string, text-content
- * blocks, a `{ text }` object, or a JSON fallback for exotic shapes. Tool
- * results arrive as { content: [{ type: "text", text }] } from the loop.
+ * Pull the human text out of a tool result: a plain string, text-content
+ * blocks, a `{ text }` object for one-key text results, and a best-effort
+ * single-line summary (bodyClip semantics) for every other shape. Never
+ * emits a raw JSON.stringify dump — primitives stringify cleanly, arrays and
+ * objects reduce to first-entries-with-count. Tool results arrive as
+ * { content: [{ type: "text", text }] } from the loop.
  */
 function resultText(result: unknown): string {
   if (typeof result === "string") return result;
@@ -455,14 +458,29 @@ function resultText(result: unknown): string {
       )
       .filter((part): part is string => part !== undefined);
     if (parts.length > 0) return parts.join("\n");
+    const fallback = bodyClip(result);
+    if (fallback) return fallback;
+  } else if (result !== null && typeof result === "object") {
+    // { content: [{ type: "text", text }] } text-content blocks from the loop.
+    const content = (result as { content?: unknown }).content;
+    if (Array.isArray(content)) {
+      const parts = content
+        .filter((block) => block !== null && typeof block === "object")
+        .filter((block) => (block as { type?: unknown }).type === "text" && typeof (block as { text?: unknown }).text === "string")
+        .map((block) => (block as { text: string }).text);
+      if (parts.length > 0) return parts.join("\n");
+    } else if (typeof (result as { text?: unknown }).text === "string") {
+      return (result as { text: string }).text;
+    }
+    const fallback = bodyClip(result);
+    if (fallback) return fallback;
   }
-  if (result !== null && typeof result === "object" && typeof (result as { text?: unknown }).text === "string") {
-    return (result as { text: string }).text;
-  }
-  return JSON.stringify(result ?? "");
+  const fallback = bodyClip(result);
+  if (fallback) return fallback;
+  // Empty primitives (undefined/null) read as an explicit empty result.
+  return "";
 }
 
-/** Parse a prompt text into {kind, source, body, size} context sections. */
 interface PromptSection { kind: string; source: string; body: string; size: string; }
 
 function contextSections(promptText: string): PromptSection[] {
@@ -1113,7 +1131,7 @@ export function renderRunDetail(props: RunDetailProps): RunDetailFrame {
           }
           const result = event.result;
           if (result !== undefined && (expandedEvent || !isEdit)) {
-            const text = stripAnsi(typeof result === "string" ? result : JSON.stringify(result));
+            const text = stripAnsi(resultText(result));
             if (expandedEvent) {
               for (const line of text.split("\n")) {
                 for (const wrapped of wrapText(line, cols - 6)) eventLines.push(`    ${G}→${R} ${wrapped}`);
