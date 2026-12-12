@@ -14,6 +14,7 @@ import { RUN_SECTIONS } from "./types.js";
 import { relatedRuns } from "../../../report/run.js";
 import { reconcileProcessRecords } from "../../../processes/reconcile.js";
 import { terminateAllProcesses, terminateProcessRecord } from "../../../processes/supervisor.js";
+import { isQuestionRun } from "../../../state/run-schema.js";
 import type { TuiState } from "../../state.js";
 import type { KeyServices } from "../keys.js";
 
@@ -141,6 +142,14 @@ export function handleRunKeys(s: TuiState, ctx: KeyServices, data: string): bool
   if (data === "i") { ctx.interrupt(detail.summary); ctx.draw(); return true; }
   if (data === "c") { ctx.startCorrect(detail.summary); ctx.draw(); return true; }
   if (data === "p") { ctx.startPrompt(detail.summary); ctx.draw(); return true; }
+  // Answer-only key for question runs: jump straight to the overview, where
+  // the answer block is shown.
+  if (data === "Q" && isQuestionRun(detail.summary)) {
+    s.runSection = "overview";
+    s.runScroll = 0;
+    ctx.draw();
+    return true;
+  }
 
   if (data === "D") {
     s.deleteTarget = { kind: "run", run: detail.summary };
