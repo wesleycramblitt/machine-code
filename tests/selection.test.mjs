@@ -112,6 +112,54 @@ describe("pickWithContext floors", () => {
   });
 });
 
+describe("role loop config", () => {
+  it("gives each role its own progress actions and caps", () => {
+    const architect = agentDef(l, "architect");
+    const engineer = agentDef(l, "engineer");
+    const question = agentDef(l, "question");
+    assert.deepEqual(architect.loop.progressCommands, ["issue:create", "issue:update"]);
+    assert.ok(architect.loop.progressTools.includes("command"));
+    assert.deepEqual(engineer.loop.progressTools, ["edit", "write", "finish"]);
+    assert.ok(engineer.loop.maxCalls > architect.loop.maxCalls);
+    assert.deepEqual(question.loop.progressTools, ["ask", "finish"]);
+    assert.equal(question.loop.maxCalls, 40);
+  });
+});
+
+describe("architect tool-use floors", () => {
+  // A strong-reasoning, weak-tool model (the shape that stalled curation):
+  // it clears a 6.5 weighted fit but is a poor fit for issue curation.
+  const weakTool = () =>
+    row("openrouter/weak/vl", "openrouter", "weak/vl", [8.98, 5.47, 7.3, 5.59, 6.6], {
+      pricing: { input: 0.01, output: 0.01, cacheRead: 0, cacheWrite: 0 },
+    });
+  const strongTool = () =>
+    row("openrouter/deep/v4", "openrouter", "deep/v4", [9.13, 7.21, 6.2, 5.39, 8.0], {
+      pricing: { input: 0.1, output: 0.2, cacheRead: 0, cacheWrite: 0 },
+    });
+
+  it("role default rejects a weak-tool row even when the weighted fit passes", () => {
+    const def = agentDef(l, "architect");
+    assert.equal(def.minAxes.code, 5.5);
+    assert.equal(def.minAxes.agentic, 6.0);
+    const result = pickWithContext(
+      resolveSelectionContext({ role: "architect", layout: l, machine }),
+      parts([weakTool(), strongTool()], { agent: "architect" }),
+    );
+    assert.ok(!("error" in result));
+    assert.equal(result.selected.key, "openrouter/deep/v4");
+  });
+
+  it("the orchestrator's 6.5 min-fit still applies on top of the axis floors", () => {
+    const result = pickWithContext(
+      resolveSelectionContext({ role: "architect", layout: l, machine, floors: { minFit: 6.5 } }),
+      parts([weakTool(), strongTool()], { agent: "architect" }),
+    );
+    assert.ok(!("error" in result));
+    assert.equal(result.selected.key, "openrouter/deep/v4");
+  });
+});
+
 describe("pickWithContext runtime filter", () => {
   it("selects a stale row without the filter", () => {
     const result = pickWithContext(

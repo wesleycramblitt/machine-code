@@ -39,8 +39,11 @@ export const ISSUES_DIR = ".machine_code/issues";
 export const ISSUE_KINDS = ["ideas", "features", "bugs", "references"] as const;
 export type IssueKind = (typeof ISSUE_KINDS)[number];
 
-/** Ideas live at the root (needs research) or under `.researched/`. */
-export const IDEA_STATUSES = ["needs-research", "researched"] as const;
+/** Ideas live at the root (needs research), under `.researched/`, or in
+ * `blocked/` after an architect run fails. A human moves a blocked idea back
+ * to needs-research to retry it; the orchestrator never re-dispatches a
+ * blocked idea on its own. */
+export const IDEA_STATUSES = ["needs-research", "researched", "blocked"] as const;
 /** Reference bundles are either queued or built — no review/failure dirs. */
 export const REFERENCE_STATUSES = ["todo", "done"] as const;
 /** Features and bugs use explicit work and failure directories. */
@@ -102,7 +105,24 @@ export function normalizeAcceptance(gates: readonly string[]): string[] {
 
 /** Acceptance entries that are illegal for a kind. Empty means the list is fine. */
 export function gateErrors(kind: IssueKind, acceptance: readonly string[]): string[] {
-  if (kind === "ideas" || kind === "references") return [];
+  if (kind === "ideas") {
+    // An idea is research, not implementation. A build/test gate on it makes
+    // an architect run try to satisfy the engineer's contract.
+    return acceptance
+      .filter((gate) => gate !== "issue-curation:verify")
+      .map(
+        (gate) =>
+          `${gate} is not a curation gate; an idea may only run issue-curation:verify — move implementation gates to its features/bugs`,
+      );
+  }
+  if (kind === "references") {
+    return acceptance
+      .filter((gate) => gate !== "reference:verify")
+      .map(
+        (gate) =>
+          `${gate} is not a reference gate; a reference issue may only run reference:verify`,
+      );
+  }
   return acceptance
     .filter((gate) => CURATION_GATES.includes(gate))
     .map(
@@ -252,9 +272,9 @@ function issuesRoot(layout: Layout): string {
 /** Directory holding an issue of `kind` in `status`. */
 export function issueDir(layout: Layout, kind: IssueKind, status: IssueStatus): string {
   if (kind === "ideas") {
-    return status === "researched"
-      ? join(issuesRoot(layout), "ideas", RESEARCHED_DIR)
-      : join(issuesRoot(layout), "ideas");
+    if (status === "researched") return join(issuesRoot(layout), "ideas", RESEARCHED_DIR);
+    if (status === "blocked") return join(issuesRoot(layout), "ideas", "blocked");
+    return join(issuesRoot(layout), "ideas");
   }
   return join(issuesRoot(layout), kind, status);
 }
@@ -644,6 +664,14 @@ export function writeIssue(layout: Layout, input: NewIssueInput): Issue {
   const slug = slugify(input.slug) || "untitled";
   const id = input.id ?? newIssueId();
   const branch = input.branch ?? issueBranchName(slug, id);
+  // Ideas are research directions, not implementation slices. A `files:`
+  // footprint on an idea makes the curator look like an engineer and drags
+  // the whole pending feature set into an unsatisfiable `depends:` graph.
+  if (input.kind === "ideas" && input.files && input.files.length > 0) {
+    throw new Error(
+      "an idea is not implementation-ready: remove files: — put the exact paths on the features/bugs this idea produces",
+    );
+  }
   let verification = input.verification ?? "direct";
   if (input.kind === "references") verification = "direct";
   if (verification === "verified" && !hasRepoScript(layout, "test")) verification = "direct";
@@ -754,6 +782,11 @@ export function updateIssueContents(
     else delete front.depends;
   }
   if (patch.files !== undefined) {
+    if (issue.kind === "ideas" && patch.files.length > 0) {
+      throw new Error(
+        "an idea is not implementation-ready: remove files: — put the exact paths on the features/bugs this idea produces",
+      );
+    }
     if (patch.files.length > 0) front.files = patch.files;
     else delete front.files;
   }
@@ -761,7 +794,17 @@ export function updateIssueContents(
     const next = normalizeAcceptance(patch.acceptance);
     const badGates = gateErrors(issue.kind, next);
     if (badGates.length > 0) throw new Error(badGates[0]!);
-    if (next.length > 0) front.acceptance = next;
+    // Curation issues always carry their curation gate. An empty list would
+    // let the run close without proving it produced an artifact.
+    const kept =
+      next.length > 0
+        ? next
+        : issue.kind === "ideas"
+          ? ["issue-curation:verify"]
+          : issue.kind === "references"
+            ? ["reference:verify"]
+            : [];
+    if (kept.length > 0) front.acceptance = kept;
     else delete front.acceptance;
     delete front.verify;
   }

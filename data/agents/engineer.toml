@@ -20,6 +20,13 @@ verification = "direct"
 [mode.verified]
 verification = "verified"
 
+[loop]
+progress_tools = ["edit", "write", "finish"]
+max_idle_turns = 12
+max_turns = 60
+max_calls = 120
+gate_failure = "The acceptance gate failed. Fix the code, then call `finish` again."
+
 [selection]
 min_fit = 5.5
 

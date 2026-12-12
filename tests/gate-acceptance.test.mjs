@@ -23,6 +23,8 @@ import {
   cyclicDepends,
   findIssue,
 } from "../dist/plan/issues.js";
+import { issueToTaskPacket } from "../dist/tasks/issue.js";
+import { resolveGates } from "../dist/verify.js";
 import { layout } from "../dist/paths.js";
 
 function repo() {
@@ -40,10 +42,17 @@ describe("gateErrors", () => {
     }
   });
 
-  it("allows build gates and leaves ideas/references alone", () => {
+  it("allows build gates on features/bugs and curation gates on ideas", () => {
     assert.deepEqual(gateErrors("features", ["script:build", "script:test"]), []);
     assert.deepEqual(gateErrors("ideas", ["issue-curation:verify"]), []);
     assert.deepEqual(gateErrors("references", ["reference:verify"]), []);
+  });
+
+  it("rejects build gates on ideas and references", () => {
+    assert.equal(gateErrors("ideas", ["script:build"]).length, 1);
+    assert.match(gateErrors("ideas", ["script:build"])[0], /not a curation gate/);
+    assert.equal(gateErrors("references", ["script:build"]).length, 1);
+    assert.match(gateErrors("references", ["script:build"])[0], /not a reference gate/);
   });
 
   it("retires research:verify by mapping it to issue-curation:verify", () => {
@@ -94,6 +103,56 @@ describe("writeIssue", () => {
           }),
         /proves a curation run, not a build/,
       );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses files: on an idea", () => {
+    const { root, l } = repo();
+    try {
+      assert.throws(
+        () =>
+          writeIssue(l, {
+            kind: "ideas",
+            slug: "idea-with-files",
+            prompt: "x".repeat(240),
+            files: ["src/a.ts"],
+          }),
+        /ideas carry no files|not implementation-ready/,
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a build gate on an idea", () => {
+    const { root, l } = repo();
+    try {
+      assert.throws(
+        () =>
+          writeIssue(l, {
+            kind: "ideas",
+            slug: "idea-with-build",
+            prompt: "x".repeat(240),
+            acceptance: ["script:build"],
+          }),
+        /not a curation gate/,
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("forces issue-curation:verify when an idea has no gate", () => {
+    const { root, l } = repo();
+    try {
+      const idea = writeIssue(l, {
+        kind: "ideas",
+        slug: "plain-idea",
+        prompt: "x".repeat(240),
+      });
+      assert.deepEqual(idea.acceptance, ["issue-curation:verify"]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -168,6 +227,54 @@ describe("writeIssue", () => {
   });
 });
 
+describe("resolveGates", () => {
+  it("keeps an idea on the curation gate even when the file still says script:build", () => {
+    const packet = {
+      id: "idea",
+      kind: "ideas",
+      goal: "x",
+      context: [],
+      constraints: [],
+      acceptance: [{ command: "script:build" }],
+    };
+    assert.deepEqual(resolveGates(packet), [
+      { command: "issue-curation:verify", args: {}, required: true },
+    ]);
+  });
+
+  it("keeps a reference on the reference gate", () => {
+    const packet = {
+      id: "ref",
+      kind: "references",
+      goal: "x",
+      context: [],
+      constraints: [],
+      acceptance: [{ command: "script:build" }],
+    };
+    assert.deepEqual(resolveGates(packet), [
+      { command: "reference:verify", args: {}, required: true },
+    ]);
+  });
+
+  it("normalizes build scripts for a feature", () => {
+    const packet = issueToTaskPacket({
+      slug: "feature",
+      kind: "features",
+      prompt: "x",
+      title: "x",
+      tags: [],
+      keywords: [],
+      references: [],
+      verify: ["script:build"],
+      acceptance: ["script:build"],
+      verification: "direct",
+    });
+    assert.deepEqual(resolveGates(packet), [
+      { command: "make:build", args: {}, required: true },
+    ]);
+  });
+});
+
 describe("updateIssueContents", () => {
   it("refuses to move a curation gate onto an existing feature", () => {
     const { root, l } = repo();
@@ -177,6 +284,30 @@ describe("updateIssueContents", () => {
         () => updateIssueContents(l, "existing", { prompt: "y".repeat(240), acceptance: ["issue-curation:verify"] }),
         /proves a curation run, not a build/,
       );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses files: on an existing idea", () => {
+    const { root, l } = repo();
+    try {
+      writeIssue(l, { kind: "ideas", slug: "idea", prompt: "x".repeat(240) });
+      assert.throws(
+        () => updateIssueContents(l, "idea", { prompt: "y".repeat(240), files: ["src/a.ts"] }),
+        /ideas carry no files|not implementation-ready/,
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("forces the curation gate when an idea's acceptance is cleared", () => {
+    const { root, l } = repo();
+    try {
+      writeIssue(l, { kind: "ideas", slug: "idea", prompt: "x".repeat(240) });
+      const updated = updateIssueContents(l, "idea", { prompt: "y".repeat(240), acceptance: [] });
+      assert.deepEqual(updated.acceptance, ["issue-curation:verify"]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

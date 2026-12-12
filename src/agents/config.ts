@@ -159,7 +159,9 @@ export function testPromptLine(
 }
 
 /** Per-tool capability requirements (null = no capability beyond the base allowlist). */
-/** Commands that curate issue files; handlers require the issue:write capability (architect only). */
+/** Commands that curate issue files; handlers require the issue:write capability
+ * (architect only). `idea:write` is narrower: it may call `issue:create` with
+ * kind ideas and nothing else (the question role). */
 export const ISSUE_WRITE_COMMANDS: readonly string[] = ["issue:create", "issue:update"];
 const TOOL_CAPABILITY: Record<CoreToolName, Capability | null> = {
   map: "code:read",

@@ -2044,6 +2044,10 @@ export function commandTool(ctx: ToolContext): AgentTool<typeof CommandParams> {
         const referenceWriteCap = (ctx.capabilities ?? []).includes("reference:write");
         const codeWrite = (ctx.capabilities ?? []).includes("code:write");
         const issueWrite = (ctx.capabilities ?? []).includes("issue:write");
+        // The question role may create Idea issues and nothing else. `idea:write`
+        // is deliberately narrower than issue:write so it cannot file features
+        // or edit any existing issue.
+        const ideaWrite = (ctx.capabilities ?? []).includes("idea:write");
         const referenceWrite = params.name.startsWith("reference:") && referenceWriteCap;
         const mergeWrite = (() => {
           if (!params.name.startsWith("vcs:") || !issueWrite) return false;
@@ -2065,7 +2069,15 @@ export function commandTool(ctx: ToolContext): AgentTool<typeof CommandParams> {
           return fail(`issue:delete is human-only; no role may call it in normal work`);
         }
         if (issueCurate && !issueWrite) {
-          return fail(`${params.name} requires issue:write; architect role may call it, engineer role must not`);
+          const kind = typeof params.args?.kind === "string" ? params.args.kind.toLowerCase() : "";
+          const ideaOnlyCreate =
+            params.name === "issue:create" && ideaWrite && (kind === "ideas" || kind === "idea");
+          if (!ideaOnlyCreate) {
+            return fail(
+              `${params.name} requires issue:write; architect role may call it, engineer role must not` +
+                (ideaWrite ? " (this role may only create Idea issues)" : ""),
+            );
+          }
         }
         if (spec && !spec.readonly && ctx.allowMutations === false && !referenceWrite && !mergeWrite && !issueCurate) {
           return fail(

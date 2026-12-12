@@ -256,14 +256,30 @@ the model's final response. `machine_code show`, the TUI Overview, and the
 `run` command print it. A run that hits the turn cap is recorded as `blocked`,
 not `completed`, and says so in the summary.
 
-`max_turns` in `[agents.<role>]` sets an optional assistant-turn cap. The
-default is `0` (no cap); set it only when a role needs a bound.
-`budget_tokens` is also unset by default and is opt-in. The only loop guard is
-evidence novelty: if recent actions add no new evidence and no edit, write, or
-mutating command, the run is killed with a `loop_blocked` event. Provider
-retries and model rotations do not refill a configured turn or token budget. A
-token budget counts total tokens, including cache reads, so a cache-heavy run
-can hit it sooner than its cost suggests.
+The run loop is configured per agent in the role TOML's `[loop]` table. The
+loop is otherwise shared, so a new role gets the right nudge and cap without
+editing `src/loop.ts`:
+
+```toml
+[loop]
+progress_tools = ["edit", "write", "finish"]   # tools that count as progress
+progress_commands = []                          # command names that count
+max_idle_turns = 12                             # no-progress turns before blocked
+max_turns = 60                                  # optional assistant-turn cap
+max_calls = 120                                 # hard model-call cap
+nudge = "..."                                   # optional stall message
+gate_failure = "..."                            # optional gate-repair instruction
+```
+
+Architect progress is `issue:create` / `issue:update`, engineer progress is
+`edit` / `write`, and reference progress is `reference:write` /
+`reference:reindex`; notes, plans, and reads are bookkeeping for every role.
+A role that calls a tool it does not have is corrected once and blocked on the
+next repeat. The global call default is 250; a role's `max_calls` narrows it.
+Provider retries and model rotations do not refill a configured turn or token
+budget. A token budget counts total tokens, including cache reads, so a
+cache-heavy run can hit it sooner than its cost suggests. `budget_tokens` is
+opt-in.
 
 In the run detail Timeline, `j`/`k` moves between timestamp events. The timeline
 follows the newest event by default; `j`/`k` or `PgUp`/`PgDn` turns follow off,
@@ -291,13 +307,15 @@ picker open. The line under **Model[m]** shows the effective floor for the
 current tier and floor mode. Press `s` for settings; it explains every preset,
 the role mode, the effective agent parameters, and the policy floors.
 
-The loop detector watches evidence, not call shape. A read is one 100-line band
-(or symbol/section) at a file version, a search is one scope with one result
-set, a command is its output, and a failure is its message. Twenty stale
-actions, or the same tool error in three turns, with no edit, write, or
-mutating command kill the run with a `loop_blocked` event and a summary that
-says so. New evidence resets the stale streak; memory operations do not count
-as progress.
+The loop detects stalls by the role's own progress contract, not by call
+shape. An engineer advances with `edit`/`write`; an architect advances with
+`issue:create`/`issue:update`; a reference run advances with
+`reference:write`/`reference:reindex`. Reading, notes, and plan updates are
+bookkeeping. A turn with no material progress increments an idle streak; after
+`[loop] max_idle_turns` the run blocks with an `idle_cap` event. The same tool
+error repeated three turns in a row is intercepted by handle, and a role that
+calls a tool it does not have is corrected once and blocked on the next repeat.
+`max_turns` and `max_calls` bound the rest of the run.
 
 Typed commands and runner gates run through the per-run process supervisor. A
 read-only command that already passed is cached until an edit, write, or

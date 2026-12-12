@@ -32,6 +32,7 @@ import type { Issue } from "../plan/issues.js";
 import { agentForIssue, runItemId } from "../plan/lifecycle.js";
 import { overlapFootprints } from "../plan/overlap.js";
 import { listAllRuns, type RunSummary } from "../state/runs.js";
+import { isActiveStatus } from "../state/run-schema.js";
 import { freeSlots, modelExhaustionRun, runnableIssues } from "./scheduler.js";
 import { readOrchestratorState, updateOrchestratorState, type OrchestratorSettings } from "./store.js";
 
@@ -170,9 +171,26 @@ export function createOrchestratorLoop(services: OrchestratorServices): Orchestr
       // while the question is open.
       const slotRuns = runs.filter((run) => run.status !== "awaiting_input");
       const slots = Math.max(0, freeSlots(state.settings, slotRuns, startedRunIds) - pendingSlugs.size);
-      const queue = runnableIssues(listIssues(repo), runs, [...startedSlugs]).filter(
+      const issues = listIssues(repo);
+      const queue = runnableIssues(issues, runs, [...startedSlugs]).filter(
         (issue) => !pendingSlugs.has(issue.slug),
       );
+      // Research is the one dispatch that cannot safely run in parallel on
+      // related ideas: each run sees only its own issue, and two runs can
+      // create the same feature twice or overlapping features with no mutual
+      // `depends:` edge. Run one idea at a time; features still fill the
+      // other slots.
+      const ideaSlugs = new Set(issues.filter((issue) => issue.kind === "ideas").map((issue) => issue.slug));
+      const activeIdea = runs.some((run) => {
+        const slug = runItemId(run);
+        return (
+          ledger.has(run.id) &&
+          isActiveStatus(run.status) &&
+          run.status !== "interrupted" &&
+          slug !== undefined &&
+          ideaSlugs.has(slug)
+        );
+      });
 
       // Same-tick footprint guard: runnableIssues excludes issues that overlap
       // work already running from an earlier tick, but a freshly spawned issue
@@ -183,8 +201,10 @@ export function createOrchestratorLoop(services: OrchestratorServices): Orchestr
       // slot and dropping that issue from the queue until it clears.
       const launchedFiles = new Set<string>();
       let started = 0;
+      let ideaStarted = activeIdea;
       for (const issue of queue) {
         if (started >= slots) break;
+        if (issue.kind === "ideas" && ideaStarted) continue;
         if (overlapFootprints(issue.files, [...launchedFiles]).length > 0) continue;
         const args = [
           "run",
@@ -199,6 +219,7 @@ export function createOrchestratorLoop(services: OrchestratorServices): Orchestr
         if (!services.launch(args, repoRoot)) break;
         pendingSlugs.set(issue.slug, now);
         for (const file of issue.files) launchedFiles.add(file);
+        if (issue.kind === "ideas") ideaStarted = true;
         started += 1;
       }
       if (pendingSlugs.size === 0) pending.delete(repoRoot);

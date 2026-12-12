@@ -14,12 +14,16 @@ capabilities = ["code:read", "context:inherit", "run:read", "issue:write", "web:
 allowed_paths = [".machine_code/"]
 
 [selection]
-min_fit = 5.5
+min_fit = 6.5
 
+# Curation is tool-heavy: the role repeatedly calls issue:list/show/create/update.
+# Keep the agentic floor high enough that a strong-reasoning but weak tool user
+# cannot win the cheap end of the paid tier on reasoning alone. The `min_fit`
+# the orchestrator passes still applies on top of these axes.
 [selection.axes]
 reasoning = 5.0
-code = 4.0
-agentic = 5.0
+code = 5.5
+agentic = 6.0
 general = 4.0
 
 [weights]
@@ -32,3 +36,14 @@ code = 0.3
 clean-code = "on-demand"
 issue-curation = "include"
 reference = "on-demand"
+
+# Curation progress is an issue change, never a source edit. The loop uses
+# these to decide when the run is advancing and what to say when it stalls.
+[loop]
+progress_tools = ["command", "ask", "finish"]
+progress_commands = ["issue:create", "issue:update"]
+max_idle_turns = 15
+max_turns = 40
+max_calls = 80
+nudge = "No material curation progress in {streak} turns. Advance now: create or update an issue with the command tool (`issue:create` / `issue:update`), or call `finish`. Reading, notes, and plans are bookkeeping."
+gate_failure = "The curation gate failed. Fix the issue set, not source files: use `issue:create` / `issue:update` (add `depends:` edges, split, or remove overlaps), then call `finish` again."

@@ -115,6 +115,7 @@ export const issueCurationVerifyCommand: CommandSpec = {
       // A bare kind dir (e.g. .machine_code/issues/features/foo.md) is misplaced.
       const allowedIssuePrefixes = [
         ".machine_code/issues/ideas/",
+        ".machine_code/issues/ideas/blocked/",
         ".machine_code/issues/features/todo/",
         ".machine_code/issues/features/needs-human-review/",
         ".machine_code/issues/features/failed-gates/",
@@ -164,8 +165,21 @@ export const issueCurationVerifyCommand: CommandSpec = {
           quality.push(`${changed.rel}: slug is "untitled" — derive it from the behavior change`);
           continue;
         }
-        // Only features/bugs carry the prompt/files/acceptance bar. Ideas
-        // and references issues are verified by their own gates.
+        // Ideas are research directions. A files: footprint or a build gate
+        // on one makes the next architect run look like an engineer, and it
+        // drags the pending feature graph into unsatisfiable overlaps.
+        if (changed.kind === "ideas") {
+          if (changed.files.length > 0) {
+            quality.push(
+              `${changed.rel}: ideas carry no files: — name the exact paths on the features/bugs this idea produces`,
+            );
+          }
+          const badIdeaGates = gateErrors("ideas", [...changed.acceptance, ...changed.verify]);
+          for (const why of badIdeaGates) quality.push(`${changed.rel}: ${why}`);
+          continue;
+        }
+        // Only features/bugs carry the prompt/files/acceptance bar. References
+        // are verified by their own gate.
         if (changed.kind !== "features" && changed.kind !== "bugs") {
           continue;
         }
@@ -199,14 +213,20 @@ export const issueCurationVerifyCommand: CommandSpec = {
       const pending = allIssues.filter((issue) => issue.kind !== "ideas" && issue.status !== "done");
       const violations: string[] = [];
       for (const left of changedIssues) {
+        // Footprints belong to implementation issues. Ideas carry no files;
+        // ignoring them here also keeps a migration from re-triggering the
+        // overlap rule on a research artifact.
+        if (left.kind !== "features" && left.kind !== "bugs") continue;
         for (const right of pending) {
           if (left.slug === right.slug) continue;
           const overlap = overlapFootprints(left.files, right.files);
           if (overlap.length === 0) continue;
           if (left.depends.includes(right.slug) || right.depends.includes(left.slug)) continue;
+          const nextDepends = [...new Set([...left.depends, right.slug])].join(",");
           violations.push(
             `${left.slug} and ${right.slug} both touch ${overlap.join(", ")} — ` +
-              `add depends: ${right.slug} to ${left.slug} (or the reverse)`,
+              `set the edge with issue:update {slug:"${left.slug}", depends:"${nextDepends}"} ` +
+              `(or put ${left.slug} on ${right.slug} if that is the real order)`,
           );
         }
       }

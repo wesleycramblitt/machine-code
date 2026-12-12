@@ -1169,6 +1169,10 @@ export async function cmdRun(argv: string[]): Promise<number> {
       ...(floorOverrides ? { floors: floorOverrides } : {}),
     });
     recorder.recordConfig({ ...resolved.config, capabilities: resolved.capabilities });
+    // The question flag drives the TUI tag and answer-only view. It is set
+    // here, not inferred from finalText, so a normal completed run never
+    // renders as a question.
+    if (role === "question") recorder.patchSummary({ question: true });
     result = await runLoop({
       models,
       catalogue: catalogueDoc.models,
@@ -1337,30 +1341,37 @@ export async function cmdRun(argv: string[]): Promise<number> {
   // path handles this inside executeIssue.
   if (result.status === "blocked" && itemSlug) {
     const gateFail = (result as RunLoopResult).lastGateFailure;
-    if (gateFail && gateFail.length > 0) {
-      const issue = findIssue(l, itemSlug);
-      if (issue) {
+    const issue = findIssue(l, itemSlug);
+    if (issue) {
+      // Ideas have no retry ladder. A blocked architect run moves the idea to
+      // ideas/blocked/ so the orchestrator cannot re-dispatch the same failure
+      // forever. A human moves it back to needs-research to retry.
+      if (issue.kind === "ideas") {
+        const failure = gateFail && gateFail.length > 0 ? gateFail : result.error ?? "idea research blocked";
+        appendIssueGateFailure(issue.path, failure, gateFailureAttempts(issue.body) + 1);
+        if (recorder.current.exhaustedModels !== true) {
+          moveIssue(l, issue.slug, "blocked");
+        }
+      } else if (gateFail && gateFail.length > 0) {
         appendIssueGateFailure(issue.path, gateFail, gateFailureAttempts(issue.body) + 1);
         if (issue.kind === "features" || issue.kind === "bugs") {
           moveIssue(l, issue.slug, "failed-gates");
         }
-      }
-    } else {
-      // A hard-blocked run (no gate failure to retry) is terminal until a
-      // human unblocks it: move the issue to blocked/ so the orchestrator
-      // stops re-dispatching it. Two exceptions: an earlier transition may
-      // already have rerouted it to a retryable directory (failed-gates), and
-      // model/provider exhaustion is infrastructure, not an issue-level
-      // blocker — leave the issue runnable instead of punishing it for a
-      // transient provider failure.
-      const issue = findIssue(l, itemSlug);
-      if (
-        issue &&
-        (issue.kind === "features" || issue.kind === "bugs") &&
-        issue.status !== "failed-gates" &&
-        recorder.current.exhaustedModels !== true
-      ) {
-        moveIssue(l, issue.slug, "blocked");
+      } else {
+        // A hard-blocked run (no gate failure to retry) is terminal until a
+        // human unblocks it: move the issue to blocked/ so the orchestrator
+        // stops re-dispatching it. Two exceptions: an earlier transition may
+        // already have rerouted it to a retryable directory (failed-gates), and
+        // model/provider exhaustion is infrastructure, not an issue-level
+        // blocker — leave the issue runnable instead of punishing it for a
+        // transient provider failure.
+        if (
+          (issue.kind === "features" || issue.kind === "bugs") &&
+          issue.status !== "failed-gates" &&
+          recorder.current.exhaustedModels !== true
+        ) {
+          moveIssue(l, issue.slug, "blocked");
+        }
       }
     }
   }
@@ -1879,7 +1890,13 @@ export async function cmdResume(id: string | undefined, argv: string[]): Promise
   } else if (result.status === "blocked" && resumeIssue) {
     // Gate exhaustion: write the last failure to the issue file.
     const gateFail = (result as RunLoopResult).lastGateFailure;
-    if (gateFail) {
+    if (resumeIssue.kind === "ideas") {
+      const failure = gateFail && gateFail.length > 0 ? gateFail : result.error ?? "idea research blocked";
+      appendIssueGateFailure(resumeIssue.path, failure, gateFailureAttempts(resumeIssue.body) + 1);
+      if (recorder.current.exhaustedModels !== true) {
+        moveIssue(l2, resumeIssue.slug, "blocked");
+      }
+    } else if (gateFail) {
       appendIssueGateFailure(resumeIssue.path, gateFail, gateFailureAttempts(resumeIssue.body) + 1);
       if (resumeIssue.kind === "features" || resumeIssue.kind === "bugs") {
         moveIssue(l2, resumeIssue.slug, "failed-gates");

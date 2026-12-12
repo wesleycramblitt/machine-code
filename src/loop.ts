@@ -45,7 +45,7 @@ import { renderPromptMessages, keptToolCallIds } from "./context/render.js";
 import { toolIndexBody } from "./context/references.js";
 import { findIssue } from "./plan/issues.js";
 import { buildEvidence, changedIssuesText, evidenceHandle, MAX_LEDGER_ENTRIES, type RetainedCall } from "./context/evidence.js";
-import { isMaterialProgress, progressNudge, repeatReadNudge } from "./context/progress.js";
+import { isMaterialProgress, progressActions, progressNudge, repeatReadNudge } from "./context/progress.js";
 import { runCommand } from "./commands/registry.js";
 import type { FinishRequest } from "./tools/finish.js";
 import { gateFailureText, runGates, type GateResult, type GateSpec } from "./verify.js";
@@ -178,7 +178,8 @@ export interface RunLoopInput {
   /** Acceptance gates to run after the agent finishes. If they fail, the
    * output is fed back to the model for repair — all in the same run. */
   gates?: GateSpec[];
-  /** Maximum model calls before the run is blocked (default: 50). */
+  /** Maximum model calls before the run is blocked (default: the role's
+   * `[loop] max_calls`, else 250). */
   maxCalls?: number;
   /** Maximum gate-retry iterations within a run (default: 5). */
   maxGateAttempts?: number;
@@ -312,6 +313,12 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
   const { recorder } = input;
   const maxTurns =
     input.agent.maxTurns === undefined ? MAX_TURNS : Math.max(0, Math.floor(input.agent.maxTurns));
+  // Per-run hard call cap. A role TOML `[loop] max_calls` narrows the global
+  // ceiling so a weak model cannot burn hundreds of calls before the loop
+  // notices. `input.maxCalls` (explicit caller override) wins.
+  const maxCalls = input.maxCalls ?? input.agent.loop.maxCalls ?? MAX_CALLS;
+  /** Turns without material progress before the run blocks; 0 disables. */
+  const maxIdleTurns = input.agent.loop.maxIdleTurns;
   const ceiling = effectiveOutputCeiling(input.agent, input.machine);
   /** Lowered on an account funds/quota error so the next request fits the balance. */
   let outputDownshift: number | undefined;
@@ -668,6 +675,8 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
    * are intercepted by name instead of being mistaken for progress. */
   const inspectCounts = new Map<string, number>();
   let repeatReadWarning: string | null = null;
+  /** One-shot correction after a role calls a tool it does not have. */
+  let unavailableToolWarning: string | null = null;
   /** Consecutive text-only turns (no tool calls, no finish) on a run that
    * owes a change. The first ones get a reprompt and a continue; past the
    * cap the run ends and the existing blocked handling applies. */
@@ -724,11 +733,15 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
     const additions: string[] = [];
     if (readOnlyStreak >= 1) {
       recorder.event("record_nudge", { streak: readOnlyStreak });
-      additions.push(progressNudge(readOnlyStreak));
+      additions.push(progressNudge(readOnlyStreak, input.agent.loop));
     }
     if (repeatReadWarning) {
       additions.push(repeatReadWarning);
       repeatReadWarning = null;
+    }
+    if (unavailableToolWarning) {
+      additions.push(unavailableToolWarning);
+      unavailableToolWarning = null;
     }
     if (additions.length === 0) return messages;
     return [
@@ -1036,6 +1049,13 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
     let appliedError: { key: string; message: string } | undefined;
     let turnCapHit = false;
     let modelCallCapHit = false;
+    /** The stall breaker fired: consecutive turns with no material progress. */
+    let idleCapHit = false;
+    let idleStreak = 0;
+    /** The model kept asking for tools this role does not have. */
+    let unavailableToolHalt = false;
+    let unavailableToolErrors = 0;
+    const unavailableToolNames = new Set<string>();
 
     /** Tool contract health: enough failures with no work is not "completed". */
     let toolErrors = 0;
@@ -1791,7 +1811,6 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
         // Model call cap: prevent runaway costs. Check after the turn cap so
         // the more specific limit fires first. The cap is against the
         // recorder's cumulative count so it spans provider retries too.
-        const maxCalls = input.maxCalls ?? MAX_CALLS;
         if (maxCalls > 0 && recorder.current.modelCalls >= maxCalls) {
           const wantsMore = message.content.some((block) => block.type === "toolCall");
           if (wantsMore) {
@@ -1842,9 +1861,29 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
             // and reads are bookkeeping: letting them reset the streak is
             // what let one run re-read the same files for hours.
             const turnCalls = message.content.filter((block) => block.type === "toolCall");
-            const recorded = isMaterialProgress(turnCalls);
+            // Intent is not progress: a rejected `issue:create` or a tool the
+            // role does not have must not reset the streak. Keep only calls
+            // whose execution succeeded.
+            const successfulCalls = turnCalls.filter((block) => {
+              const id = (block as { id?: unknown }).id;
+              return typeof id !== "string" || successfulToolCalls.has(id);
+            });
+            const recorded = isMaterialProgress(successfulCalls, input.agent.loop);
             if (recorded) readOnlyStreak = 0;
             else if (turnCalls.length > 0) readOnlyStreak += 1;
+            // A nudge-resistant model gets a bounded number of read-only
+            // turns. Without this, a weak provider can burn the whole call
+            // budget one inspect at a time.
+            if (maxIdleTurns > 0 && readOnlyStreak >= maxIdleTurns && !finishRequested) {
+              idleCapHit = true;
+              idleStreak = readOnlyStreak;
+              recorder.event("idle_cap", {
+                streak: readOnlyStreak,
+                maxIdleTurns,
+                actions: progressActions(input.agent.loop),
+              });
+              agent?.abort();
+            }
             for (const block of turnCalls) {
               if (block.type !== "toolCall" || block.name !== "inspect") continue;
               const args = (block.arguments ?? {}) as Record<string, unknown>;
@@ -1854,7 +1893,7 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
               if (count >= 3 && count % 3 === 0) {
                 const handle = evidenceHandle({ tool: "inspect", params: args });
                 const label = String(args.query ?? key).slice(0, 80);
-                repeatReadWarning = repeatReadNudge(count, label, handle);
+                repeatReadWarning = repeatReadNudge(count, label, handle, input.agent.loop);
                 recorder.event("repeat_read_nudge", { count, handle, args });
               }
             }
@@ -2072,6 +2111,35 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
         case "tool_execution_end": {
           if (event.isError) {
             toolErrors += 1;
+            // A role calling a tool it was never given is a contract error,
+            // not an ordinary failure. Correct it once; a repeat is a hard
+            // stop so a weak model cannot loop on "Tool X not found".
+            const resultText = JSON.stringify(event.result ?? "");
+            const unavailable =
+              /Tool [A-Za-z0-9:_-]+ not found|this role does not have it|is a tool, but this role does not have it/i.test(
+                resultText,
+              );
+            if (unavailable) {
+              unavailableToolErrors += 1;
+              unavailableToolNames.add(event.toolName);
+              const actions = progressActions(input.agent.loop);
+              unavailableToolWarning =
+                `The \`${event.toolName}\` tool is not available to the ${input.agent.name} role. ` +
+                `Do not call it again. ${actions ? `This role advances by: ${actions}.` : "Call finish when done."}`;
+              recorder.event("unavailable_tool", {
+                tool: event.toolName,
+                count: unavailableToolErrors,
+                actions,
+              });
+              if (unavailableToolErrors >= 2) {
+                unavailableToolHalt = true;
+                recorder.event("unavailable_tool_cap", {
+                  count: unavailableToolErrors,
+                  tools: [...unavailableToolNames],
+                });
+                agent?.abort();
+              }
+            }
           } else {
             successfulToolCalls.add(event.toolCallId);
             if (SUBSTANTIVE_TOOLS.has(event.toolName)) substantiveSuccesses += 1;
@@ -2284,7 +2352,13 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
         error = `turn cap reached (${maxTurns}) before the run finished`;
       } else if (modelCallCapHit) {
         status = "blocked";
-        error = `model call cap reached (${input.maxCalls ?? MAX_CALLS}) before the run finished`;
+        error = `model call cap reached (${maxCalls}) before the run finished`;
+      } else if (unavailableToolHalt) {
+        status = "blocked";
+        error = `model called tools this role does not have (${[...unavailableToolNames].join(", ")}); stopped after ${unavailableToolErrors} attempts`;
+      } else if (idleCapHit) {
+        status = "blocked";
+        error = `no material progress for ${idleStreak} turns; stopped to prevent a runaway`;
       } else if (stop === "aborted") {
         status = "interrupted";
       } else if (stop === "error") {
@@ -2378,9 +2452,19 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
         const skipped = gateResult.results.some((r) => !r.passed && (gates.find((g) => g.command === r.command)?.stopOnFailure))
           ? "Later gates were skipped (they only run on a synced tree), not passed."
           : "";
+        // A read-only curation role must not be told to "fix the code": it
+        // has no write/edit tool. Each role names its own repair action.
+        const actions = progressActions(input.agent.loop);
+        const instruction = input.agent.loop.gateFailure
+          ? input.agent.loop.gateFailure
+              .replace(/\{attempt\}/g, String(gateAttempts))
+              .replace(/\{max\}/g, String(maxGateAttempts))
+          : input.agent.tools.includes("edit") || input.agent.tools.includes("write")
+            ? "Fix the code so the gates pass, then call `finish` again."
+            : `The work is not ready yet. ${actions ? `Advance it with: ${actions}, then call \`finish\` again.` : "Call `finish` again when it is ready."}`;
         const gateMsg =
           `## Acceptance gates failed (attempt ${gateAttempts}/${maxGateAttempts})\n\n` +
-          `Your previous \`finish\` call is superseded — the run continues. Fix the code so the gates pass, then call \`finish\` again.\n\n` +
+          `Your previous \`finish\` call is superseded — the run continues. ${instruction}\n\n` +
           `${failure}\n\n` +
           (passed ? `Already passing this attempt:\n${passed}\n\n` : "") +
           (skipped ? `${skipped}\n\n` : "") +

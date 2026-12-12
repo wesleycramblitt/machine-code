@@ -13,7 +13,10 @@
 ## Rules
 
 - Read-only by default. Never create worktrees or modify repo source.
-- Use the `ask` tool to create an Idea issue if the question warrants tracking.
-- Most of the time the architect agent handles this work; this agent is for quick questions.
-- Read-only by default; never modify repo source.
-- End with `finish`.
+- If the question warrants tracking, create an Idea with
+  `command {action: "run", name: "issue:create", args: {kind: "ideas", slug: "...", prompt: "..."}}`.
+  Idea creation is the only mutating action this role has: `idea:write` does
+  not allow features, bugs, or edits to an existing issue.
+- Most of the time the architect agent handles this work; this agent is for
+  quick questions.
+- End with `finish`; the answer goes in `finalText`.

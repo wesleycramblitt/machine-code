@@ -516,6 +516,7 @@ export class RunRecorder {
         | "prNumber"
         | "prUrl"
         | "prState"
+        | "question"
       >
     >,
   ): void {

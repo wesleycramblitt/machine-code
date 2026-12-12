@@ -34,6 +34,7 @@ export function issueRuns(layout: Layout, slug: string): RunSummary[] {
 export function issueToTaskPacket(issue: Issue): TaskPacket {
   return {
     id: issue.slug,
+    kind: issue.kind,
     goal: issue.prompt.trim() || issue.title || issue.slug,
     context: [],
     constraints: issue.tags.map((tag) => `tag: ${tag}`),

@@ -9,7 +9,11 @@ modes = []
 blurb = "Answer unbounded questions with repo and web access"
 approval = ""
 ambiguity = "precise"
-capabilities = ["context:inherit", "run:read", "web:fetch", "repo:read", "question:answer"]
+# The one mutating ability is Idea creation, through the command tool
+# (`issue:create` with kind ideas). `idea:write` is narrower than issue:write;
+# this role cannot create or update features/bugs. No code:write: the question
+# agent never touches source.
+capabilities = ["context:inherit", "run:read", "web:fetch", "repo:read", "question:answer", "idea:write"]
 allowed_paths = [".machine_code/", "**"]
 
 [selection]
@@ -26,3 +30,11 @@ reasoning = 0.4
 general = 0.2
 agentic = 0.2
 code = 0.2
+
+[loop]
+progress_tools = ["ask", "finish"]
+max_idle_turns = 20
+max_turns = 30
+max_calls = 40
+nudge = "No question progress in {streak} turns. Answer now: synthesize the answer and call `finish`."
+gate_failure = "The question has no acceptance gate. Call `finish` with the answer."

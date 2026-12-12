@@ -16,6 +16,11 @@ import { join } from "node:path";
 
 import { commandTool } from "../dist/tools/index.js";
 import { CORE_COMMANDS } from "../dist/commands/registry.js";
+import { issueCommands } from "../dist/commands/issues.js";
+
+function commandsFor(root) {
+  return new Map([...CORE_COMMANDS, ...issueCommands(root).map((spec) => [spec.name, spec])]);
+}
 
 function researchCtx(root) {
   return {
@@ -55,6 +60,51 @@ describe("gate self-run refusal", () => {
       );
       assert.equal(out.isError, true);
       assert.match(out.content.map((c) => c.text ?? "").join("\n"), /runs in gates after finish/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("lets idea:write create only Idea issues", async () => {
+    const root = mkdtempSync(join(tmpdir(), "mc-idea-write-"));
+    try {
+      const tool = commandTool({
+        root,
+        repoRoot: root,
+        commands: commandsFor(root),
+        tools: ["command"],
+        allowMutations: false,
+        capabilities: ["code:read", "idea:write"],
+      });
+      const signal = new AbortController().signal;
+      const feature = await tool.execute(
+        "t1",
+        {
+          action: "run",
+          name: "issue:create",
+          args: {
+            kind: "features",
+            slug: "not-allowed",
+            prompt: "x".repeat(240),
+            files: "src/a.ts",
+            acceptance: "script:build",
+          },
+        },
+        signal,
+      );
+      assert.equal(feature.isError, true);
+      assert.match(feature.content.map((c) => c.text ?? "").join("\n"), /may only create Idea issues/);
+
+      const idea = await tool.execute(
+        "t2",
+        {
+          action: "run",
+          name: "issue:create",
+          args: { kind: "ideas", slug: "allowed-idea", prompt: "x".repeat(40) },
+        },
+        signal,
+      );
+      assert.ok(!idea.isError);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

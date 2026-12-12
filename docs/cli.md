@@ -330,7 +330,10 @@ will see most often (parsed by `src/report/run.ts:runMetrics` and surfaced by
 - **`model_request`** / **`model_call_end`** — prompt density and per-call
   token usage (`input`, `cacheRead`, `output`).
 - **`tool_call`** — a tool the agent invoked; the tool name is the argument.
-- **`loop_blocked`** — the loop stalled; `reason` says why.
+- **`idle_cap`** — the role ran `max_idle_turns` turns with no material
+  progress; `streak` and `actions` say what it should have done instead.
+- **`unavailable_tool`** / **`unavailable_tool_cap`** — the model called a
+  tool the role does not have; the second repeat stops the run.
 - **`gates`** — acceptance gate run: `passed`, `total`, and the list of
   `failed` commands.
 

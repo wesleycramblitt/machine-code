@@ -12,6 +12,9 @@ export interface PacketAcceptance {
 
 export interface TaskPacket {
   id: string;
+  /** Issue kind, when the packet came from an issue. Gate resolution uses it
+   * to keep curation runs on curation gates and build runs on build gates. */
+  kind?: "ideas" | "features" | "bugs" | "references";
   budget_tokens?: number;
   goal: string;
   context: string[];

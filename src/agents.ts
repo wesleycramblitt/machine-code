@@ -27,6 +27,34 @@ export interface AgentModeConfig {
   review?: boolean;
 }
 
+/**
+ * Per-role run-loop contract. The loop is otherwise identical for every
+ * agent; what counts as progress, what the stall nudge says, and what a gate
+ * failure asks for differ by role. Keeping this in the role TOML means a new
+ * agent gets sensible behavior without edits to src/loop.ts.
+ */
+export interface AgentLoopConfig {
+  /** Tool names whose successful call counts as material progress. */
+  progressTools: readonly string[];
+  /**
+   * Command names (matched against the `command` tool's `name` argument) that
+   * count as progress. A trailing `*` matches a prefix, e.g. `reference:*`.
+   * Empty means every command counts when `command` is a progress tool.
+   */
+  progressCommands: readonly string[];
+  /**
+   * Consecutive turns with no material progress before the run blocks. 0
+   * disables the breaker. This is the backstop for a nudge-resistant model.
+   */
+  maxIdleTurns: number;
+  /** Nudge text. `{streak}`, `{actions}` are replaced. Omit for a default. */
+  nudge?: string;
+  /** Gate-failure instruction. `{attempt}`, `{max}` are replaced. Omit for a default. */
+  gateFailure?: string;
+  /** Hard cap on model calls for one run. Omit for the global default. */
+  maxCalls?: number;
+}
+
 export interface AgentDef {
   name: AgentName;
   prompt: string;
@@ -61,6 +89,8 @@ export interface AgentDef {
   budgetTokens?: number;
   /** Hard cap on assistant turns for one run. */
   maxTurns?: number;
+  /** Per-role progress, nudge, gate, and call-cap contract. */
+  loop: AgentLoopConfig;
   /** Neutral composite capability floor (0-10); broad safety only. */
   minCapability: number;
   /** Whether the agent calls tools (drives the tool-support hard filter). */
@@ -85,6 +115,8 @@ interface RoleData {
   allowed_paths?: unknown;
   required_skills?: unknown;
   selection?: unknown;  /* TOML table: min_fit, axes, etc. */
+  /** TOML table: progress_tools, progress_commands, max_idle_turns, etc. */
+  loop?: unknown;
   weights?: Record<string, unknown>;
   /** Per-skill context-mode preset table: `[skills] clean-code = "include"`. */
   skills?: Record<string, unknown>;
@@ -267,6 +299,38 @@ function modeConfigs(role: RoleData, modes: readonly string[]): Record<string, A
   return out;
 }
 
+/**
+ * Default loop contract. Writable roles advance by editing a file; read-only
+ * roles advance by finishing (and, when configured, by curating or writing a
+ * reference). Role TOMLs should name their real progress actions so the stall
+ * nudge never asks a role to use a tool it does not have.
+ */
+function loopConfig(role: RoleData): AgentLoopConfig {
+  const raw = role.loop;
+  const table =
+    raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const writable = role.readonly !== true;
+  const progressTools = Array.isArray(table.progress_tools)
+    ? strings(table.progress_tools)
+    : writable
+      ? ["edit", "write", "finish"]
+      : ["finish"];
+  const progressCommands = strings(table.progress_commands);
+  const maxIdle = asNum(table, "max_idle_turns") ?? (writable ? 12 : 15);
+  const nudge = typeof table.nudge === "string" && table.nudge.trim() ? table.nudge.trim() : undefined;
+  const gateFailure =
+    typeof table.gate_failure === "string" && table.gate_failure.trim() ? table.gate_failure.trim() : undefined;
+  const maxCalls = asNum(table, "max_calls") ?? asNum(role.selection, "max_calls");
+  return {
+    progressTools,
+    progressCommands,
+    maxIdleTurns: Math.max(0, Math.floor(maxIdle)),
+    ...(nudge ? { nudge } : {}),
+    ...(gateFailure ? { gateFailure } : {}),
+    ...(maxCalls !== undefined ? { maxCalls } : {}),
+  };
+}
+
 /** Map removed roles onto their current equivalents (legacy run records). */
 export function normalizeAgentName(name: string): AgentName {
   if (name === "build") return "engineer";
@@ -297,7 +361,8 @@ export function agentDef(layout: Layout, name: AgentName, mode?: string): AgentD
     expectedOutputTokens: asNum(role.selection, "expected_output_tokens") ?? 2000,
     maxOutputTokens: asNum(role.selection, "max_output_tokens"),
     budgetTokens: asNum(role.selection, "budget_tokens"),
-    maxTurns: asNum(role.selection, "max_turns"),
+    maxTurns: asNum(role.selection, "max_turns") ?? asNum(role.loop, "max_turns"),
+    loop: loopConfig(role),
     minCapability: asNum(role.selection, "min_capability") ?? 0,
     toolCall: (() => {
       const sel = role.selection as Record<string, unknown> | undefined;

@@ -55,6 +55,11 @@ describe("runnableIssues", () => {
     );
   });
 
+  it("never dispatches a blocked idea", () => {
+    const idea = issue("dead-idea", "ideas", "blocked");
+    assert.deepEqual(runnableIssues([idea], [run("r1", "dead-idea", "blocked")], ["r1"]), []);
+  });
+
   it("features and bugs keep their failed-work retry ladder", () => {
     const feature = issue("feature", "features", "failed-gates");
     const bug = issue("bug", "bugs", "todo");

@@ -22,8 +22,7 @@ export type RunStatus =
   | "blocked"
   | "failed"
   | "interrupted"
-  | "cancelled"
-  | "question";
+  | "cancelled";
 
 const STATUSES: readonly RunStatus[] = [
   "created",
@@ -35,12 +34,13 @@ const STATUSES: readonly RunStatus[] = [
   "failed",
   "interrupted",
   "cancelled",
-  "question",
 ];
 
-/** Legacy v1 status names mapped onto v2. */
+/** Legacy v1 status names mapped onto v2. `question` was briefly a status;
+ * question answers are ordinary `completed` runs flagged by `question: true`. */
 const LEGACY_STATUS: Record<string, RunStatus> = {
   done: "completed",
+  question: "completed",
 };
 
 /**
@@ -73,11 +73,11 @@ export function isActiveStatus(status: string): boolean {
 }
 
 /**
- * States that end a run: nothing further will ever be appended. "question"
- * runs are unbounded readonly runs that answer a question once; once the
- * answer is stored (in finalText) nothing further is appended.
+ * States that end a run: nothing further will ever be appended. A question
+ * run is an ordinary `completed` run whose answer is carried in `finalText`
+ * and flagged by `question: true`; it does not need a separate status.
  */
-const TERMINAL_STATES: readonly RunStatus[] = ["completed", "blocked", "failed", "cancelled", "question"];
+const TERMINAL_STATES: readonly RunStatus[] = ["completed", "blocked", "failed", "cancelled"];
 
 export function isTerminalStatus(status: string): boolean {
   return (TERMINAL_STATES as readonly string[]).includes(status);
@@ -189,9 +189,9 @@ export interface RunSummary {
   error?: string;
   /** True once no model was left to try (primary tier and fallback, if set). Orchestrator circuit breaker. */
   exhaustedModels?: boolean;
-  /** Final assistant text, capped; shown in the TUI run detail. For a "question"
-   * run this is the answer: set when the answer is captured, alongside a
-   * "question" status and a bumped endedAt. No gate follows. */
+  /** Final assistant text, capped; shown in the TUI run detail. For a question
+   * run this is the answer: the run is finalized as `completed` and no gate
+   * follows. */
   finalText?: string;
   /** True for readonly question runs: unbounded, no acceptance gate, no persistent record. */
   question?: boolean;

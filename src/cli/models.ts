@@ -113,6 +113,13 @@ export function cmdModels(argv: string[]): number {
   if (minCap !== undefined && !Number.isFinite(minCap)) fail("--min-cap needs a number (0-10)");
   const query = (positional[0] ?? flags.get("filter") ?? "").toLowerCase();
   const all = flags.has("all");
+  // The dry-run must answer the same tier question a run does; otherwise a
+  // `models --agent architect --min-fit 6.5` check silently shows free rows.
+  const tierFlag = flags.get("tier");
+  if (tierFlag !== undefined && !(SELECTION_TIERS as readonly string[]).includes(tierFlag)) {
+    fail(`--tier must be one of ${SELECTION_TIERS.join(", ")}`);
+  }
+  const modelsTier = (tierFlag ?? machine.selection.tier) as typeof machine.selection.tier;
 
   // A free-only query is a catalogue question, not a configured-provider
   // question: surface free offers from every provider.
@@ -161,7 +168,7 @@ export function cmdModels(argv: string[]): number {
       role: agent,
       layout: l,
       machine,
-      tier: machine.selection.tier,
+      tier: modelsTier,
       floors: {
         ...(fitOverride !== undefined ? { minFit: fitOverride } : {}),
         ...(override !== undefined ? { minCapability: override } : {}),
@@ -210,7 +217,7 @@ export function cmdModels(argv: string[]): number {
       .map((axis) => `${axis}>=${selection.def.minAxes![axis]}`)
       .join(" ");
     process.stdout.write(
-      `agent ${agent}  tier ${machine.selection.tier}  free_cloud ${machine.selection.freeCloudModelsEnabled ? "on" : "off"}  min_context ${selection.def.minContext}  min_fit ${selection.def.minFit}  min_capability ${selection.def.minCapability}  tool_call ${selection.def.toolCall}\n`,
+      `agent ${agent}  tier ${modelsTier}  free_cloud ${machine.selection.freeCloudModelsEnabled ? "on" : "off"}  min_context ${selection.def.minContext}  min_fit ${selection.def.minFit}  min_capability ${selection.def.minCapability}  tool_call ${selection.def.toolCall}\n`,
     );
     process.stdout.write(
       `axes ${floors || "(no axis floors)"}\n` +
@@ -254,7 +261,7 @@ export function cmdModels(argv: string[]): number {
 
   const funded = [...fundedProviderIds(machine.providers)].sort();
   process.stdout.write(
-    `${rows.length} model(s)  tier ${machine.selection.tier}  funded: ${funded.join(", ") || "(none)"}  ` +
+    `${rows.length} model(s)  tier ${modelsTier}  funded: ${funded.join(", ") || "(none)"}  ` +
       `${all ? "all providers" : `configured: ${[...configured].join(", ") || "(none)"}`}` +
       `${provider ? `  provider ${provider}` : ""}${family ? `  family ${family}` : ""}${minCap !== undefined ? `  cap >= ${minCap}` : ""}` +
       `${flags.has("coding") ? "  coding" : ""}${flags.has("tool") ? "  tools" : ""}` +

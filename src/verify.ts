@@ -58,6 +58,15 @@ export function resolveGates(
   packet: TaskPacket,
   _commands?: ReadonlyMap<string, CommandSpec>,
 ): GateSpec[] {
+  // A curation run proves curation, never a build. This override keeps an
+  // idea or reference artefact on its own gate even when an older issue file
+  // still carries a build/test acceptance from before the invariant existed.
+  if (packet.kind === "ideas") {
+    return [{ command: "issue-curation:verify", args: {}, required: true }];
+  }
+  if (packet.kind === "references") {
+    return [{ command: "reference:verify", args: {}, required: true }];
+  }
   const normalize = (command: string): string => {
     if (command === "script:build") return "make:build";
     if (command === "script:test") return "make:test";
