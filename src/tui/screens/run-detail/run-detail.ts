@@ -241,13 +241,14 @@ function renderModelCallBlock(
       background(fit(`${WHITE}◌ ${B}${WHITE}Call ${group.ordinal}${R} ${GR}${time}${R} ${B}${WHITE}${name}${R} ${Y}streaming…${streamDots()}${R}`, cols), PURPLE_BG),
     );
   }
-  // Collapse policy: a compact (non-tail) past block shows the tail of the
-  // final output (or thinking when there is no text output) — the last ~15
-  // lines — with a dim "··· N earlier lines" note when earlier lines were
-  // cut. Finishing output thus scrolls up out of view instead of vanishing
-  // to one ok/ERR line. The newest block stays open to unfold live.
+  // Collapse policy: a compact (non-tail) past block reads as one wrapped
+  // prose sentence under the header band — a one-line sentence naming what
+  // the call decided plus a short excerpt of the final answer (or of the
+  // thinking when there is no answer). The raw ok/ERR token line stays in
+  // verbose (expanded) mode only. The newest block stays open to unfold
+  // live; when it ends it collapses to this same excerpt, so the body does
+  // not jump in content.
   if (compact && !expandedEvent && end) {
-    const usage = (end.usage ?? {}) as { input?: number; output?: number };
     const callChunks = typeof end.call === "number"
       ? (thinkingByCall.get(`${group.attempt}:${end.call}`) ?? [])
       : [];
@@ -265,19 +266,18 @@ function renderModelCallBlock(
         ? end.text
         : textChunk
     ).trim();
-    const body = (output || reasoning).trim();
-    const bodyLines = body
-      ? body.split("\n").filter((line) => line.trim().length > 0)
-      : [];
-    if (bodyLines.length > 0) {
-      const tail = tailLines(bodyLines, 15);
-      eventLines.push(`    ${end.isError ? RED : G}${end.isError ? "ERR" : "ok"}${R} ${D}${usage.input ?? 0}→${usage.output ?? 0}${R} ${D}(space to expand)${R}`);
-      eventLines.push(`    ${D}· ${output ? "output" : "thinking"} tail${R}`);
-      for (const line of tail) {
-        for (const wrapped of wrapText(line, Math.max(30, cols - 6))) eventLines.push(`    ${W}${wrapped}${R}`);
-      }
+    const answer = output || reasoning;
+    // One-line prose sentence naming what the call did, then a short wrapped
+    // excerpt of the final answer (or of the thinking when there is no
+    // answer). No raw ok/ERR token line and no raw tail or token arrow in
+    // collapsed mode — those stay for verbose (expanded) only.
+    const verdict = end.isError ? "failed" : output ? "answered" : "reasoned only";
+    eventLines.push(`    ${end.isError ? RED : G}${verdict}${R} ${D}(space to expand)${R}`);
+    const excerpt = answer ? answer.split(/\s+/).slice(0, 60).join(" ") : "";
+    if (excerpt) {
+      for (const wrapped of wrapText(excerpt.trim(), Math.max(30, cols - 6))) eventLines.push(`    ${W}${wrapped}${R}`);
     } else {
-      eventLines.push(`    ${end.isError ? RED : G}${end.isError ? "ERR" : "ok"}${R} ${D}${usage.input ?? 0}→${usage.output ?? 0}${R} ${D}(space to expand)${R}`);
+      eventLines.push(`    ${D}no text${R}`);
     }
     eventLines.push(`    ${D}· end Call ${group.ordinal}${R}`);
     return;
@@ -345,12 +345,11 @@ function renderModelCallBlock(
           subs!.record(subKey, headerStart, eventLines.length);
         }
       } else {
-        // Expanded, no paragraph-facing sections: keep the raw text dump.
-        eventLines.push(`    ${D}… full prompt ${chars.toLocaleString()} chars${R}`);
-        const shown = promptText.split("\n");
-        for (const line of shown) {
-          for (const wrapped of wrapText(line, Math.max(30, cols - 6))) eventLines.push(`    ${D}${wrapped}${R}`);
-        }
+        // Expanded, no recognized sections: fall back to a readable wrap of
+        // the whole prompt (one flowing paragraph), never a raw line dump.
+        eventLines.push(`    ${BL}↧${R} ${D}… full prompt ${chars.toLocaleString()} chars${R}`);
+        const body = promptText.split(/\s+/).join(" ");
+        for (const wrapped of wrapText(body.trim(), Math.max(30, cols - 6))) eventLines.push(`    ${D}${wrapped}${R}`);
       }
     } else {
       if (expandedEvent && inputFile) {
@@ -401,33 +400,52 @@ function renderModelCallBlock(
       ? end.text
       : textChunk
   ).trim();
-  if (output) {
-    const outputLines = output.split("\n");
-    const shown = expandedEvent ? outputLines : outputLines.slice(0, 4);
-    const more =
-      !expandedEvent && outputLines.length > shown.length
-        ? ` ${D}(${outputLines.length - shown.length} more lines; space to expand)${R}`
-        : "";
-    eventLines.push(`    ${M}←${R} ${M}output${R}${more}`);
-    for (const line of shown) {
-      for (const wrapped of wrapText(line, Math.max(30, cols - 6))) eventLines.push(`    ${W}${wrapped}${R}`);
-    }
-  }
-  const reasoning = callChunks
+  // Expanded response: a visibly separated thinking section followed by the
+  // final answer. Thought comes first, on a distinct heading with a dim
+  // divider line beneath, then the answer heading — so reasoning and answer
+  // are never a flat indented wall. Both are whole wrapped prose (no raw
+  // JSON, no truncated fragmenting).
+  const thinking = callChunks
     .filter((chunk) => chunk.kind === "thinking")
     .map((chunk) => chunk.text)
     .join("\n")
     .trim();
-  if (reasoning) {
-    const reasoningLines = reasoning.split("\n");
-    const shown = expandedEvent ? reasoningLines : reasoningLines.slice(0, 4);
-    const more =
-      !expandedEvent && reasoningLines.length > shown.length
-        ? ` ${D}(${reasoningLines.length - shown.length} more lines; space to expand)${R}`
-        : "";
-    eventLines.push(`    ${M}←${R} ${M}thinking${R}${more}`);
-    for (const line of shown) {
-      for (const wrapped of wrapText(line, Math.max(30, cols - 6))) eventLines.push(`    ${D}${wrapped}${R}`);
+  const responseBody = (() => {
+    let body = "";
+    if (expandedEvent) {
+      body = output
+        ? `${output}\n\n${thinking}`
+        : thinking;
+    } else {
+      // Collapse to a short settled excerpt on call end, so collapsing a
+      // live block does not jump the content.
+      body = output || thinking;
+    }
+    return body;
+  })();
+  const responseLines = responseBody
+    ? responseBody.split("\n")
+    : [];
+  if (responseLines.length === 0) {
+    eventLines.push(`    ${M}←${R} ${M}output${R} ${D}(empty)${R}`);
+  } else if (expandedEvent) {
+    // Thinking block, when present.
+    if (thinking) {
+      eventLines.push(`    ${M}…${R} ${M}thinking${R}`);
+      for (const wrapped of wrapText(thinking, Math.max(30, cols - 6))) {
+        eventLines.push(`    ${D}${wrapped}${R}`);
+      }
+      eventLines.push(`    ${D}·—·${R}`);
+    }
+    // Answer block.
+    eventLines.push(`    ${M}←${R} ${M}answered${R}`);
+    for (const wrapped of wrapText(output || thinking, Math.max(30, cols - 6))) {
+      eventLines.push(`    ${W}${wrapped}${R}`);
+    }
+  } else {
+    const excerpt = responseBody.split(/\s+/).slice(0, 60).join(" ");
+    for (const wrapped of wrapText(excerpt.trim(), Math.max(30, cols - 6))) {
+      eventLines.push(`    ${W}${wrapped}${R}`);
     }
   }
   const usage = (end.usage ?? {}) as { input?: number; output?: number };
