@@ -136,14 +136,14 @@ function resolveExternalRead(root: string, rel: string): { abs: string; rel: str
   // escaping subpath, a file absent from the mount — is refused.
   const marker = /^external:([A-Za-z0-9-]+)(?:\/([^]*))?$/.exec(rel);
   if (marker) {
-    const name = marker[1];
+    // Regex guarantees the first capture group (the mount name) exists.
+    const name = marker[1]!;
     const sub = marker[2];
     let source = externalSourceCache.get(name);
     if (source === undefined) {
-      const mount = getExternalMounts(root).mounts.find((m) => m.name === name);
-      if (!mount) return null;
-      source = mount.source; // dir -> source cached here
-      externalSourceCache.set(name, source);
+      source = getExternalMounts(root).mounts.find((m) => m.name === name)?.source;
+      if (source === undefined) return null; // unknown marker
+      externalSourceCache.set(name, source); // dir -> source cached here
     }
     let isDir = false;
     try {
