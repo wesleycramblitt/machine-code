@@ -11,6 +11,7 @@ import type { ContextKind } from "./types.js";
 export const CONTEXT_RENDER_ORDER: Record<string, number> = {
   issue: 1,
   file: 2,
+  external: 2,
   docs: 3,
   reference: 4,
   skill: 5,
@@ -43,6 +44,7 @@ export function dropRank(kind: ContextKind, origin: string, role?: string): numb
   if (kind === "docs") return role === "architect" ? 20 : 30;
   if (kind === "reference") return role === "architect" || role === "reference" ? 22 : 32;
   if (kind === "file") return role === "engineer" || role === "review" ? 25 : 30;
+  if (kind === "external") return 28;
   return 30;
 }
 

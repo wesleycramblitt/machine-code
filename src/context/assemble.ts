@@ -21,6 +21,7 @@ import { artifactExists, artifactPath, artifactSummary, resolveArtifact } from "
 import { defaultSkillsFor, resolveSkillMode, skillIndexBody, skillMetas, type SkillMode } from "./references.js";
 import { readReference } from "../references/store.js";
 import { isSecretPath } from "../tools/safety.js";
+import { getExternalMounts } from "../external/env.js";
 import {
   DEFAULT_CONTEXT_BUDGET,
   type ContextBundle,
@@ -59,6 +60,8 @@ export interface ContextInclude {
   issues?: string[];
   /** Reference citations to add explicitly from the composer. */
   references?: string[];
+  /** Allowlisted external mount names to add (resolved via the env module's `.external/` descriptors). */
+  externals?: string[];
 }
 
 export interface AssembleInput {
@@ -251,6 +254,7 @@ export async function assembleContext(input: AssembleInput): Promise<ContextBund
   const fileRoot = input.fileRoot ?? layout.repoRoot;
   const budget = Math.max(1024, input.budgetChars ?? machine.context.maxChars ?? DEFAULT_CONTEXT_BUDGET);
   const pending: Pending[] = [];
+  const externalScanWarnings: string[] = [];
 
   // Composer selections are known before pending items are built so they can
   // filter aggregate blocks (skill descriptions) as well as complete items.
@@ -360,6 +364,54 @@ export async function assembleContext(input: AssembleInput): Promise<ContextBund
       pending.push({ kind: "docs", origin: "explicit", ref: path, depth: 0, body: read.text, band: 1 });
     }
   }
+  if (input.include?.externals?.length) {
+    // External mounts live outside the repo (other repos, /tmp, a remote
+    // mount) and are NOT in the symbol map, so their bodies are inlined below
+    // rather than reference-omitted like kind==="file". Descriptors come from
+    // `<repo>/.external/` and are resolved by name against the env module's
+    // allowlist. Malformed/nonexistent descriptors yield warnings, never
+    // throws.
+    const { mounts, warnings: scanWarnings } = getExternalMounts(layout.repoRoot);
+    externalScanWarnings.push(...scanWarnings);
+    const mountByName = new Map(mounts.map((m) => [m.name, m]));
+    for (const name of input.include.externals) {
+      const mount = mountByName.get(name);
+      if (!mount) {
+        pending.push({
+          kind: "external",
+          origin: "explicit",
+          ref: name,
+          depth: 0,
+          body: "",
+          band: 1,
+          warning: `included external ${name} is not a valid mounted descriptor`,
+        });
+        continue;
+      }
+      const read = readFileText(mount.source);
+      if (!read) {
+        pending.push({
+          kind: "external",
+          origin: "explicit",
+          ref: name,
+          depth: 0,
+          body: "",
+          band: 1,
+          warning: `included external ${name} is missing or unreadable`,
+        });
+        continue;
+      }
+      pending.push({
+        kind: "external",
+        origin: "explicit",
+        ref: name,
+        depth: 0,
+        body: read.text,
+        band: 1,
+      });
+    }
+  }
+
   for (const citation of input.include?.references ?? []) {
     const read = readReference(layout, citation, Number.MAX_SAFE_INTEGER);
     if (!read.ok) {
@@ -536,7 +588,7 @@ export async function assembleContext(input: AssembleInput): Promise<ContextBund
   }
   const entries: Kept[] = [];
   const sources: ContextSource[] = [];
-  const warnings: string[] = [];
+  const warnings: string[] = [...externalScanWarnings];
   if (droppedAncestors.length > 0) {
     warnings.push(
       `parent chain exceeds the depth-4 cap; omitted ancestor run(s): ${droppedAncestors.join(", ")}; ` +
@@ -552,13 +604,14 @@ export async function assembleContext(input: AssembleInput): Promise<ContextBund
     entries.push({ ...item, len: item.body.length });
   }
 
-  // File bodies render with the same `N: ` line numbers inspect returns, so anchors and issue-cited lines lift straight out of context
-  // with zero reads. Number before budgeting so lengths, hashes, and trims
-  // all account the numbered text; trims cut at newlines so numbers stay
-  // 1-based. Numbers are current as assembled; after an edit, read requotes
-  // the region (or the edit miss re-anchors).
+  // File and external-mount bodies render with the same `N: ` line numbers
+  // inspect returns, so anchors and issue-cited lines lift straight out of
+  // context with zero reads. Number before budgeting so lengths, hashes, and
+  // trims all account the numbered text; trims cut at newlines so numbers
+  // stay 1-based. Numbers are current as assembled; after an edit, read
+  // requotes the region (or the edit miss re-anchors).
   for (const entry of entries) {
-    if (entry.kind === "file") {
+    if (entry.kind === "file" || entry.kind === "external") {
       entry.body = entry.body
         .split("\n")
         .map((line, index) => `${index + 1}: ${line}`)
