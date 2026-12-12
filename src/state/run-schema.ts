@@ -189,7 +189,9 @@ export interface RunSummary {
   error?: string;
   /** True once no model was left to try (primary tier and fallback, if set). Orchestrator circuit breaker. */
   exhaustedModels?: boolean;
-  /** Final assistant text, capped; shown in the TUI run detail. */
+  /** Final assistant text, capped; shown in the TUI run detail. For a "question"
+   * run this is the answer: set when the answer is captured, alongside a
+   * "question" status and a bumped endedAt. No gate follows. */
   finalText?: string;
   /** True for readonly question runs: unbounded, no acceptance gate, no persistent record. */
   question?: boolean;
