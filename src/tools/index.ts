@@ -2004,6 +2004,13 @@ export function commandTool(ctx: ToolContext): AgentTool<typeof CommandParams> {
         // a model that can run them re-runs passing builds for reassurance
         // and burns turns in a build loop. Gates call runCommand directly
         // and are unaffected by this refusal.
+        // The unbounded Shell command is sudo-only: it can touch any path
+        // and run any process. Every mutating role holds code:write, so the
+        // generic mutation gate cannot separate sudo from engineer. Gate the
+        // sudo:exec capability instead — only the sudo role declares it.
+        if (params.name === "exec:run" && !(ctx.capabilities ?? []).includes("sudo:exec")) {
+          return fail(`exec:run requires the sudo:exec capability; only the sudo agent may run shell commands`);
+        }
         if (params.name.startsWith("script:") && params.action === "run") {
           return fail(
             `${params.name} runs in gates after finish; models cannot run repo scripts. ` +

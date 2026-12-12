@@ -169,6 +169,18 @@ export async function cmdRun(argv: string[]): Promise<number> {
   // A detached delegated child runs a single agent directly (task tool spawn).
   const directExec = flags.has("direct-exec");
 
+  // Sudo unrestricted mode: run without asking. Only the sudo agent may take
+  // it; in guarded mode (default) it asks for permission before shell commands
+  // and out-of-tree access. Unrestricted disables the ask tool entirely.
+  const unrestricted = flags.has("unrestricted");
+  if (unrestricted && normalizedAgent !== "sudo") {
+    fail("--unrestricted only applies to the sudo agent");
+  }
+  if (unrestricted && normalizedAgent === "sudo") {
+    agentOverrides.approval = "agent";
+    agentOverrides.ambiguity = "autonomous";
+  }
+
   const l = layout();
 
   // Require git with a configured remote.
@@ -177,7 +189,12 @@ export async function cmdRun(argv: string[]): Promise<number> {
     if (gitCheck.outcome === "spawn-error" || gitCheck.code !== 0) {
       fail("git is required but not found. Install git and try again.");
     }
-    const remoteCheck = await runProc("git", ["remote", "-v"], { cwd: l.repoRoot, timeoutMs: 10_000 });
+    // Sudo runs untracked (no worktree, no branch to push), so it does not
+    // need a remote; every other agent builds branches that merge back.
+    const skipRemoteCheck = normalizedAgent === "sudo";
+    const remoteCheck = skipRemoteCheck
+      ? { code: 0, stdout: "", outcome: "exit" as const }
+      : await runProc("git", ["remote", "-v"], { cwd: l.repoRoot, timeoutMs: 10_000 });
     if (remoteCheck.outcome === "spawn-error" || remoteCheck.code !== 0 || !remoteCheck.stdout.trim()) {
       fail("no git remote configured. machine_code requires a remote (e.g. `git remote add origin <url>`).");
     }
@@ -1146,6 +1163,9 @@ export async function cmdRun(argv: string[]): Promise<number> {
       machineOverrides: machine.agents[role],
       runOverrides: agentOverrides,
       verification,
+      // Unrestricted sudo picks the mode-specific prompt (and disables ask via
+      // the autonomous override above); guarded sudo stays on the default.
+      ...(unrestricted && role === "sudo" ? { mode: "unrestricted" } : {}),
       ...(floorOverrides ? { floors: floorOverrides } : {}),
     });
     recorder.recordConfig({ ...resolved.config, capabilities: resolved.capabilities });
