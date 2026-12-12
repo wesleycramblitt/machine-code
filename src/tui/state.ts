@@ -59,6 +59,8 @@ export interface RunDetail {
   summary: RunSummary;
   events: import("../state/runs.js").RunEvent[];
   dir: string;
+  /** Acceptance gate commands this run proves at close, resolved from the attached issue. */
+  acceptanceGates: string[];
 }
 
 /** Composer seed when a run is started from an issue row. */
