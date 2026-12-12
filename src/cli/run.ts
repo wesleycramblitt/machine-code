@@ -1082,7 +1082,7 @@ export async function cmdRun(argv: string[]): Promise<number> {
   // validate the tree that will actually land on main.
   const resolvedGates: GateSpec[] | undefined =
     itemSlug
-      ? resolveGates(issueToTaskPacket(findIssue(l, itemSlug)!), allCommands(l, { scriptsRoot: toolRoot }))
+      ? resolveGates(issueToTaskPacket(findIssue(l, itemSlug)!), allCommands(l, { scriptsRoot: l.repoRoot }))
       : undefined;
   const issueGates: GateSpec[] | undefined =
     resolvedGates && toolRoot !== l.repoRoot && (agentNameParsed === "engineer" || agentNameParsed === "architect")
@@ -1551,8 +1551,10 @@ export async function cmdResume(id: string | undefined, argv: string[]): Promise
     }
   }
 
-  const gateCommands = allCommands(l2, { scriptsRoot: toolRoot });
-  // Separate maps: gates resolve script:*, the agent never sees them.
+  const gateCommands = allCommands(l2, { scriptsRoot: l2.repoRoot });
+  // Separate maps: gates resolve script:*; the agent never sees them.
+  // Scripts execute only from the HEAD repo root — never the run worktree,
+  // which the agent edits freely (see src/commands/scripts.ts).
   const commands = allCommands(l2);
   const recorder = RunRecorder.reopen(l2, s);
   if (recorderPatchWorktree) {
