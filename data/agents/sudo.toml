@@ -1,0 +1,37 @@
+# machine_code agent role: sudo
+# A special unbounded agent for rare cases needing full system access.
+# Machine override: ~/.machine_code/data/agents/sudo.toml
+# Repo prompt override: .machine_code/agents/sudo.md
+
+name = "sudo"
+order = 4
+tools = ["context", "inspect", "write", "edit", "glob", "command", "ask", "skill", "runData", "webFetch", "finish"]
+readonly = false
+modes = ["guarded", "unrestricted"]
+default_mode = "guarded"
+blurb = "unbounded agent with full shell and filesystem access"
+approval = "human"
+ambiguity = "strict"
+capabilities = ["code:read", "context:inherit", "code:write", "run:read", "sudo:exec"]
+allowed_paths = []
+
+[mode.guarded]
+policy = "ask"
+
+[mode.unrestricted]
+policy = "always"
+
+[selection]
+min_fit = 5.5
+
+[selection.axes]
+code = 5.0
+agentic = 6.0
+reasoning = 6.0
+general = 5.0
+
+[weights]
+agentic = 0.4
+reasoning = 0.3
+code = 0.2
+general = 0.1

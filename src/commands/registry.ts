@@ -271,6 +271,18 @@ const SPECS: CommandSpec[] = [
     },
   },
   {
+    name: "exec:run",
+    description:
+      "Run an arbitrary shell command (sudo agent only). The command string is executed by the system shell from the repo root.",
+    binary: "sh",
+    args: (a) => ["-c", typeof a.command === "string" ? a.command : ""],
+    schema: {
+      command: { type: "string", required: true, description: "The shell command to run." },
+    },
+    readonly: false,
+    timeoutMs: 60_000,
+  },
+  {
     name: "core:delete",
     description: "Delete a file or directory inside the worktree (typed; no shell). Directories require recursive=true.",
     binary: "fs",

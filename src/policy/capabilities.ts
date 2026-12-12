@@ -22,7 +22,8 @@ export type Capability =
   | "run:read"
   | "web:fetch"
   | "reference:write"
-  | "issue:write";
+  | "issue:write"
+  | "sudo:exec";
 
 export const ALL_CAPABILITIES: readonly Capability[] = [
   "code:read",
@@ -35,6 +36,7 @@ export const ALL_CAPABILITIES: readonly Capability[] = [
   "web:fetch",
   "reference:write",
   "issue:write",
+  "sudo:exec",
 ];
 
 export function capabilitiesFor(role: AgentName, config: AgentConfig): Capability[] {
