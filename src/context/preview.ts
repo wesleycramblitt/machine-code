@@ -18,9 +18,10 @@ import { CONTEXT_RENDER_ORDER, SECTION_KINDS, dropRank, isSkillIndex } from "./p
 import { parseIncludeRange, parentIndexLine, sliceRangeBody } from "./assemble.js";
 import { blockOverhead, sectionForKind } from "./budget.js";
 import type { ContextSections } from "./types.js";
+import { getExternalMounts } from "../external/env.js";
 
 export interface PreviewSource {
-  kind: "file" | "docs" | "reference" | "skill" | "tool" | "script" | "issue" | "parent-run";
+  kind: "file" | "docs" | "reference" | "skill" | "tool" | "script" | "issue" | "parent-run" | "external";
   ref: string;
   origin: "explicit" | "inherited";
   depth: number;
@@ -85,6 +86,8 @@ export interface PreviewContextOptions {
    * them so the composer shows the real cost.
    */
   references?: string[];
+  /** Kept external mount names selected in the composer; bodies measured from the mounted files. */
+  externals?: string[];
   /** Mode default skills (e.g. from `defaultSkillsFor`); missing ones are skipped silently. */
   defaultSkills?: string[];
   /** Parent run and its ancestors, nearest first (same shape as assembleContext). */
@@ -203,6 +206,25 @@ export function previewContext(
       continue;
     }
     if (!references.includes(citation)) references.push(citation);
+  }
+
+  // External mounts come from the repo's `.external/` descriptors. Their
+  // files are absolute out-of-repo paths (allowlisted, read-only): mirror the
+  // assembler by resolving each kept name and measuring the mounted source.
+  const externals = options.externals ?? [];
+  if (externals.length > 0) {
+    const { mounts } = getExternalMounts(layout.repoRoot);
+    const mountByName = new Map(mounts.map((m) => [m.name, m]));
+    for (const name of externals) {
+      const mount = mountByName.get(name);
+      if (!mount) {
+        warnings.push(`external ${name} is not an allowlisted mount; skipping`);
+        sources.push({ kind: "external", ref: name, origin: "explicit", depth: 0, chars: 0, exists: false });
+        continue;
+      }
+      const size = capFor(mount.source, Number.MAX_SAFE_INTEGER);
+      sources.push({ kind: "external", ref: name, origin: "explicit", depth: 0, chars: size, exists: size > 0 });
+    }
   }
 
   // No whole-tree issues aggregate: the agent sees explicitly linked and

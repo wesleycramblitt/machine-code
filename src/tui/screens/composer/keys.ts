@@ -226,7 +226,7 @@ export function handleComposerKeys(s: TuiState, ctx: KeyServices, data: string):
       if (next === "exclude") s.newRunContextExcluded.add(key);
       else s.newRunContextExcluded.delete(key);
     } else if (key && available) {
-      if (key.startsWith("file:") || key.startsWith("reference:") || key.startsWith("issue:") || key.startsWith("docs:")) {
+      if (key.startsWith("file:") || key.startsWith("reference:") || key.startsWith("issue:") || key.startsWith("docs:") || key.startsWith("external:")) {
         if (s.newRunContextIncluded.has(key)) s.newRunContextIncluded.delete(key);
         else {
           s.newRunContextIncluded.add(key);

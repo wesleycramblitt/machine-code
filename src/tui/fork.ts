@@ -25,6 +25,8 @@ export interface ForkedRunSettings {
   /** Issue slug attached in the composer; run with `--item <slug>`. */
   item?: string;
   prompt: string;
+  /** Kept external mount names selected in the composer (reproduced on fork). */
+  externals?: string[];
 }
 
 const APPROVALS = ["human", "agent"] as const;
@@ -112,6 +114,7 @@ export function forkSettingsFromRun(input: {
     tags: (settings && (settings as any).tags) ? (settings as any).tags : [],
     minFit: settings?.minFit,
     floors,
+    ...((settings?.externals && settings.externals.length > 0) ? { externals: settings.externals } : {}),
     ...((summary.itemId ?? summary.packetId) ? { item: summary.itemId ?? summary.packetId } : {}),
     prompt: summary.request,
   };

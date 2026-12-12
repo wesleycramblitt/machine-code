@@ -108,6 +108,8 @@ export interface RunSettingsSnapshot {
   minFit?: number | null;
   /** Explicit per-axis floors. */
   minAxes?: Record<string, number>;
+  /** Kept external mount names selected in the composer. */
+  externals?: string[];
 }
 
 export interface RunSummary {
@@ -228,6 +230,10 @@ function migrateRunSettings(value: unknown): RunSettingsSnapshot | undefined {
       if (typeof raw === "number" && Number.isFinite(raw)) axes[axis] = raw;
     }
     if (Object.keys(axes).length > 0) out.minAxes = axes;
+  }
+  if (r.externals && Array.isArray(r.externals)) {
+    const externals = r.externals.filter((e): e is string => typeof e === "string" && e.trim().length > 0);
+    if (externals.length > 0) out.externals = externals;
   }
   return Object.keys(out).length > 0 ? out : undefined;
 }
