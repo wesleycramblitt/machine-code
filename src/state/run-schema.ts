@@ -77,6 +77,11 @@ export function isTerminalStatus(status: string): boolean {
   return (TERMINAL_STATES as readonly string[]).includes(status);
 }
 
+/** True for readonly question runs: unbounded, no acceptance gate, no persistent record. */
+export function isQuestionRun(run: RunSummary): boolean {
+  return run.question === true;
+}
+
 export interface RunUsage {
   input: number;
   output: number;
@@ -180,6 +185,8 @@ export interface RunSummary {
   exhaustedModels?: boolean;
   /** Final assistant text, capped; shown in the TUI run detail. */
   finalText?: string;
+  /** True for readonly question runs: unbounded, no acceptance gate, no persistent record. */
+  question?: boolean;
   /** Harness-generated outcome summary; always written on finalize. */
   summary?: string;
   /** Why the run stopped: completed, turn-cap, budget, loop, error, ... */
@@ -306,6 +313,7 @@ export function migrateRunSummary(raw: unknown): RunSummary | null {
     error: str(r.error),
     exhaustedModels: r.exhaustedModels === true ? true : undefined,
     finalText: str(r.finalText),
+    question: r.question === true,
     summary: str(r.summary),
     // A recovered plan checkpoint can leave an old loop reason on a run that
     // later completed. The terminal status wins.
