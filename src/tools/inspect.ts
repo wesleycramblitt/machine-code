@@ -12,10 +12,9 @@
  */
 import { Type, type Static } from "typebox";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, isAbsolute, join, sep } from "node:path";
-import { capText, isBinaryFile, numberLinesCapped, resolveWithin } from "./safety.js";
-import { getExternalMounts } from "../external/env.js";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { basename, isAbsolute, join } from "node:path";
+import { allowlistUnderMount, capText, isBinaryFile, numberLinesCapped, resolveWithin } from "./safety.js";
 import { buildRepoMap, nestedDefinitionRange, rangeAround, symbolRange, type MapFile, type RepoMap } from "../map/deterministic.js";
 import { suggestTaskFilesFromMap, type SuggestedFile } from "../map/suggest.js";
 import type { ToolContext } from "./index.js";
@@ -126,40 +125,12 @@ function isFileOnDisk(root: string, query: string): boolean {
  * removed after launch stops resolving immediately.
  */
 function resolveExternalRead(root: string, rel: string): { abs: string; rel: string } | null {
-  const mounts = getExternalMounts(root).mounts;
-  if (mounts.length === 0) return null;
-  let request: string | null = null;
-  // `external:<name>` marker — resolve to the mount's source. The marker is
-  // the full query when a whole file is read and the anchor path otherwise;
-  // strip any numeric slice that may follow so anchors still resolve.
-  const marker = /^external:([A-Za-z0-9-]+)$/.exec(rel);
-  if (marker) {
-    const mount = mounts.find((m) => m.name === marker[1]);
-    request = mount ? mount.source : null;
-  } else if (isAbsolute(rel)) {
-    request = rel;
-  }
-  if (request === null) return null;
-  let realRequest: string;
-  try {
-    realRequest = realpathSync(request);
-  } catch {
-    return null; // source gone
-  }
-  const sources: string[] = [];
-  for (const mount of mounts) {
-    try {
-      sources.push(realpathSync(mount.source));
-    } catch {
-      // source gone — not admissible this call
-    }
-  }
-  if (
-    sources.some((src) => realRequest === src || realRequest.startsWith(src + sep))
-  ) {
-    return { abs: realRequest, rel };
-  }
-  return null;
+  // Delegated to allowlistUnderMount: marker/absolute-path detection,
+  // realpath onto a listed mount source, and the deny-by-default verdict.
+  // The admitted path doubles as the absolute read source.
+  const admitted = allowlistUnderMount(root, rel);
+  if (!admitted.ok) return null;
+  return { abs: admitted.rel, rel };
 }
 
 function fileSlice(

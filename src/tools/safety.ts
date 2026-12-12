@@ -3,6 +3,7 @@
  */
 import { closeSync, openSync, readSync, realpathSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, resolve, sep } from "node:path";
+import { getExternalMounts } from "../external/env.js";
 
 /** Per-call read budget (~25k tokens at 4 chars/token), like Claude Code. */
 export const READ_PAGE_BYTES = 100 * 1024;
@@ -293,3 +294,50 @@ export function toRelative(root: string, abs: string): string {
 }
 
 export { isAbsolute };
+
+/**
+ * External-mount read allowlist check (deny-by-default). Returns an admitted
+ * path when `target` is an `external:<name>` marker or an absolute path that
+ * realpaths onto (or under) one of the currently listed mount sources for
+ * `root`; otherwise `{ ok: false }`. The returned `rel` is the realpatted
+ * mount path to read. The allowlist re-derives from `.external/` descriptors
+ * on every call, so a mount removed after launch stops resolving immediately.
+ */
+export function allowlistUnderMount(
+  root: string,
+  target: string,
+): { ok: true; rel: string } | { ok: false } {
+  const mounts = getExternalMounts(root).mounts;
+  if (mounts.length === 0) return { ok: false };
+  let request: string | null = null;
+  // `external:<name>` marker — admit the mount's source; otherwise only an
+  // absolute path counts. Repo-relative paths are never admitted here.
+  const marker = /^external:([A-Za-z0-9-]+)$/.exec(target);
+  if (marker) {
+    const mount = mounts.find((m) => m.name === marker[1]);
+    request = mount ? mount.source : null;
+  } else if (isAbsolute(target)) {
+    request = target;
+  }
+  if (request === null) return { ok: false };
+  let realRequest: string;
+  try {
+    realRequest = realpathSync(request);
+  } catch {
+    return { ok: false }; // source gone
+  }
+  const sources: string[] = [];
+  for (const mount of mounts) {
+    try {
+      sources.push(realpathSync(mount.source));
+    } catch {
+      // source gone — not admissible this call
+    }
+  }
+  if (
+    sources.some((src) => realRequest === src || realRequest.startsWith(src + sep))
+  ) {
+    return { ok: true, rel: realRequest };
+  }
+  return { ok: false };
+}
