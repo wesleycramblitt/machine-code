@@ -22,7 +22,8 @@ export type RunStatus =
   | "blocked"
   | "failed"
   | "interrupted"
-  | "cancelled";
+  | "cancelled"
+  | "question";
 
 const STATUSES: readonly RunStatus[] = [
   "created",
@@ -34,6 +35,7 @@ const STATUSES: readonly RunStatus[] = [
   "failed",
   "interrupted",
   "cancelled",
+  "question",
 ];
 
 /** Legacy v1 status names mapped onto v2. */
@@ -70,8 +72,12 @@ export function isActiveStatus(status: string): boolean {
   return (ACTIVE_STATES as readonly string[]).includes(status);
 }
 
-/** States that end a run: nothing further will ever be appended. */
-const TERMINAL_STATES: readonly RunStatus[] = ["completed", "blocked", "failed", "cancelled"];
+/**
+ * States that end a run: nothing further will ever be appended. "question"
+ * runs are unbounded readonly runs that answer a question once; once the
+ * answer is stored (in finalText) nothing further is appended.
+ */
+const TERMINAL_STATES: readonly RunStatus[] = ["completed", "blocked", "failed", "cancelled", "question"];
 
 export function isTerminalStatus(status: string): boolean {
   return (TERMINAL_STATES as readonly string[]).includes(status);

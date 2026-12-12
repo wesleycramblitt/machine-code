@@ -339,6 +339,7 @@ export const EXIT: Record<RunStatus, number> = {
   failed: 1,
   interrupted: 130,
   cancelled: 1,
+  question: 0,
 };
 
 export function fmtCtx(n: number): string {
