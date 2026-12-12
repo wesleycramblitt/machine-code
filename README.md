@@ -264,9 +264,10 @@ editing `src/loop.ts`:
 [loop]
 progress_tools = ["edit", "write", "finish"]   # tools that count as progress
 progress_commands = []                          # command names that count
-max_idle_turns = 12                             # no-progress turns before blocked
-max_turns = 60                                  # optional assistant-turn cap
-max_calls = 120                                 # hard model-call cap
+# Optional caps. Omit them to use the global 250-call ceiling and no turn cap.
+# max_idle_turns = 20                           # no-progress turns before blocked
+# max_turns = 100                               # assistant-turn cap
+# max_calls = 250                               # hard model-call cap
 nudge = "..."                                   # optional stall message
 gate_failure = "..."                            # optional gate-repair instruction
 ```
@@ -275,7 +276,8 @@ Architect progress is `issue:create` / `issue:update`, engineer progress is
 `edit` / `write`, and reference progress is `reference:write` /
 `reference:reindex`; notes, plans, and reads are bookkeeping for every role.
 A role that calls a tool it does not have is corrected once and blocked on the
-next repeat. The global call default is 250; a role's `max_calls` narrows it.
+next repeat. The global call ceiling is 250 and there is no assistant-turn cap
+by default; the idle breaker is off unless a role sets `max_idle_turns`.
 Provider retries and model rotations do not refill a configured turn or token
 budget. A token budget counts total tokens, including cache reads, so a
 cache-heavy run can hit it sooner than its cost suggests. `budget_tokens` is

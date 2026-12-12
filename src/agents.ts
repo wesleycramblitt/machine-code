@@ -316,7 +316,9 @@ function loopConfig(role: RoleData): AgentLoopConfig {
       ? ["edit", "write", "finish"]
       : ["finish"];
   const progressCommands = strings(table.progress_commands);
-  const maxIdle = asNum(table, "max_idle_turns") ?? (writable ? 12 : 15);
+  // Stall breaking is opt-in. The global call ceiling (250) is the default
+  // budget; a role that wants a tighter idle breaker sets `max_idle_turns`.
+  const maxIdle = asNum(table, "max_idle_turns") ?? 0;
   const nudge = typeof table.nudge === "string" && table.nudge.trim() ? table.nudge.trim() : undefined;
   const gateFailure =
     typeof table.gate_failure === "string" && table.gate_failure.trim() ? table.gate_failure.trim() : undefined;

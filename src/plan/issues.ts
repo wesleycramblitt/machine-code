@@ -271,12 +271,20 @@ function issuesRoot(layout: Layout): string {
 
 /** Directory holding an issue of `kind` in `status`. */
 export function issueDir(layout: Layout, kind: IssueKind, status: IssueStatus): string {
+  return issueDirUnder(layout.repoRoot, kind, status);
+}
+
+/** Resolve an issue's directory inside an arbitrary root's `.machine_code`
+ * tree — the local repo root or a mounted repo's root. The remote authoring
+ * path reuses it so a mounted repo resolves exactly like this one. */
+export function issueDirUnder(root: string, kind: IssueKind, status: IssueStatus): string {
+  const issues = join(root, ISSUES_DIR);
   if (kind === "ideas") {
-    if (status === "researched") return join(issuesRoot(layout), "ideas", RESEARCHED_DIR);
-    if (status === "blocked") return join(issuesRoot(layout), "ideas", "blocked");
-    return join(issuesRoot(layout), "ideas");
+    if (status === "researched") return join(issues, "ideas", RESEARCHED_DIR);
+    if (status === "blocked") return join(issues, "ideas", "blocked");
+    return join(issues, "ideas");
   }
-  return join(issuesRoot(layout), kind, status);
+  return join(issues, kind, status);
 }
 
 export function ensureIssueDirs(layout: Layout): void {
@@ -305,6 +313,25 @@ function stripQuotes(value: string): string {
     if ((first === '"' || first === "'") && value[value.length - 1] === first) return value.slice(1, -1);
   }
   return value;
+}
+
+/** An external dep address: `ext:<mount>/<slug>` naming a remote issue in a
+ * mounted repo (see `.external/` descriptors). The mount is a repo mount with
+ * a `.machine_code/` tree; the slug is that repo's (unrelated to this repo's).
+ * The address must survive the parse/serialize round-trip verbatim. */
+const EXTERNAL_DEP_RE = /^ext:([A-Za-z0-9-]+)\/(.+)$/;
+
+/** True when the string is an `ext:<mount>/<slug>` external dependency. */
+export function isExternalDep(dep: string): boolean {
+  return EXTERNAL_DEP_RE.test(dep);
+}
+
+/** Split an external dep address into `{ mount, slug }`, or null when it is
+ * not an `ext:` address. Read-only resolution against the mounted repo's
+ * `.machine_code/` tree is the caller's job (never a scheduling gate). */
+export function parseExternalDep(dep: string): { mount: string; slug: string } | null {
+  const match = EXTERNAL_DEP_RE.exec(dep);
+  return match ? { mount: match[1]!, slug: match[2]! } : null;
 }
 
 export function parseIssueFile(text: string): { front: Record<string, unknown>; body: string } {
@@ -352,7 +379,11 @@ function toSlugs(value: unknown): string[] {
   return raw
     .map((entry) => entry.trim())
     .filter((entry) => entry.length > 0 && !/^(undefined|null)$/i.test(entry))
-    .map((entry) => slugify(entry))
+    // External addresses (`ext:<mount>/<slug>`) name a remote issue in a
+    // mounted repo; they must survive the parse/serialize round-trip
+    // verbatim, so they skip slugification (slugify would mangle the `:` and
+    // `/` into dashes). Everything else stays a local issue slug.
+    .map((entry) => (isExternalDep(entry) ? entry : slugify(entry)))
     .filter(Boolean);
 }
 
@@ -498,7 +529,14 @@ export function ensureIssueVerification(layout: Layout, slug: string): void {
 }
 
 export function readIssue(layout: Layout, kind: IssueKind, status: IssueStatus, slug: string): Issue | null {
-  const abs = join(issueDir(layout, kind, status), `${slug}.md`);
+  return readIssueUnder(layout.repoRoot, kind, status, slug);
+}
+
+/** Read one issue from an arbitrary root's `.machine_code/issues` tree — the
+ * local repo root or a mounted repo's root. The remote authoring path reuses
+ * this so a mounted repo's issues read identically to this repo's. */
+export function readIssueUnder(root: string, kind: IssueKind, status: IssueStatus, slug: string): Issue | null {
+  const abs = join(issueDirUnder(root, kind, status), `${slug}.md`);
   if (!existsSync(abs)) return null;
   let text = "";
   try {
@@ -563,11 +601,19 @@ export function readIssue(layout: Layout, kind: IssueKind, status: IssueStatus, 
 
 /** Every issue in every status directory. */
 export function listIssues(layout: Layout): Issue[] {
+  return listIssuesUnder(layout.repoRoot);
+}
+
+/** Every issue in any root's `.machine_code/issues` tree — the local repo
+ * root or a mounted repo's root. The remote authoring path lists a mounted
+ * repo identically to this one. */
+export function listIssuesUnder(root: string): Issue[] {
   const out: Issue[] = [];
-  if (!existsSync(issuesRoot(layout))) return out;
+  const issuesDir = join(root, ISSUES_DIR);
+  if (!existsSync(issuesDir)) return out;
   for (const kind of ISSUE_KINDS) {
     for (const status of statusesForKind(kind)) {
-      const dir = issueDir(layout, kind, status);
+      const dir = issueDirUnder(root, kind, status);
       if (!existsSync(dir)) continue;
       let names: string[] = [];
       try {
@@ -578,7 +624,7 @@ export function listIssues(layout: Layout): Issue[] {
         names = [];
       }
       for (const name of names) {
-        const issue = readIssue(layout, kind, status, name.replace(/\.md$/, ""));
+        const issue = readIssueUnder(root, kind, status, name.replace(/\.md$/, ""));
         if (issue) out.push(issue);
       }
     }
@@ -588,7 +634,12 @@ export function listIssues(layout: Layout): Issue[] {
 
 /** Find an issue by slug across all kinds and statuses. */
 export function findIssue(layout: Layout, slug: string): Issue | null {
-  const direct = listIssues(layout).find((entry) => entry.slug === slug) ?? null;
+  return findIssueUnder(layout.repoRoot, slug);
+}
+
+/** Find an issue by slug inside any root's `.machine_code/issues` tree. */
+export function findIssueUnder(root: string, slug: string): Issue | null {
+  const direct = listIssuesUnder(root).find((entry) => entry.slug === slug) ?? null;
   if (direct) return direct;
   // Hand-created files keep their raw slugs (`trade_with.md`), while every
   // CLI flag used to be slugified up front (`trade-with`) before lookup —
@@ -596,7 +647,7 @@ export function findIssue(layout: Layout, slug: string): Issue | null {
   // as a fallback so exact user input always resolves when it exists.
   const cleaned = slugify(slug);
   if (!cleaned || cleaned === slug) return null;
-  return listIssues(layout).find((entry) => entry.slug === cleaned) ?? null;
+  return listIssuesUnder(root).find((entry) => entry.slug === cleaned) ?? null;
 }
 
 export interface NewIssueInput {
@@ -655,8 +706,47 @@ export function ensureMachineCodeIgnored(repoRoot: string): void {
   }
 }
 
-export function writeIssue(layout: Layout, input: NewIssueInput): Issue {
+/** Whether a specific root has a `scripts/<name>.<ext>` file. Used for the
+ * local repo AND for a mounted repo, whose scripts live under the mount root
+ * rather than a Layout. */
+function hasRepoScriptIn(root: string, name: string): boolean {
+  for (const ext of SCRIPT_EXTS) {
+    if (existsSync(join(root, "scripts", `${name}${ext}`))) return true;
+  }
+  return false;
+}
+
+/**
+ * Write an issue anywhere: the local repo root or a remote mount's root.
+ * The body is generalized so a remote (mounted-repo) write reuses it with the
+ * mount's root. Repo-script acceptance defaults examine `root`'s own scripts
+ * (through `scriptRootHint`), so a mounted repo's gates resolve to ITS scripts,
+ * not this repo's.
+ */
+export function writeIssue(
+  layout: Layout,
+  input: NewIssueInput,
+  remote: { root: string; existsCheck?: (slug: string) => boolean } | undefined = undefined,
+): Issue {
+  const root = remote?.root ?? layout.repoRoot;
+  const status = input.status ?? (input.kind === "ideas" ? "needs-research" : "todo");
+  if (remote) {
+    // Remote authoring: write under the mount; do NOT touch this repo's
+    // .gitignore and do NOT default repo-script gates (the caller supplies
+    // acceptance). The mount's existing issue tree owns its scripts.
+    return writeIssueAt(root, input, { scriptsRoot: root });
+  }
   ensureMachineCodeIgnored(layout.repoRoot);
+  return writeIssueAt(root, input, { scriptsRoot: layout.repoRoot });
+}
+
+/** Shared issue-write body for local and remote roots. `scriptsRoot` selects
+ * whose repository scripts resolve default acceptance gates. */
+export function writeIssueAt(
+  root: string,
+  input: NewIssueInput,
+  { scriptsRoot }: { scriptsRoot?: string } = {},
+): Issue {
   const status = input.status ?? (input.kind === "ideas" ? "needs-research" : "todo");
   if (!legalStatus(input.kind, status)) {
     throw new Error(`invalid status ${JSON.stringify(status)} for ${input.kind}`);
@@ -674,7 +764,7 @@ export function writeIssue(layout: Layout, input: NewIssueInput): Issue {
   }
   let verification = input.verification ?? "direct";
   if (input.kind === "references") verification = "direct";
-  if (verification === "verified" && !hasRepoScript(layout, "test")) verification = "direct";
+  if (verification === "verified" && !hasRepoScriptIn(scriptsRoot ?? root, "test")) verification = "direct";
   // Features and bugs carry an acceptance gate. Explicit acceptance wins;
   // otherwise use the repository's script gates. Ideas run
   // issue-curation:verify to confirm the run produced at least one
@@ -695,10 +785,10 @@ export function writeIssue(layout: Layout, input: NewIssueInput): Issue {
         ? ["issue-curation:verify"]
         : input.kind === "references"
           ? ["reference:verify"]
-          : hasRepoScript(layout, "build")
+          : hasRepoScriptIn(scriptsRoot ?? root, "build")
             ? ["script:build"]
             : [];
-  if (verification === "verified" && hasRepoScript(layout, "test") && !acceptance.includes("script:test")) {
+  if (verification === "verified" && hasRepoScriptIn(scriptsRoot ?? root, "test") && !acceptance.includes("script:test")) {
     acceptance = [...acceptance, "script:test"];
   }
   const front: Record<string, unknown> = {
@@ -722,13 +812,26 @@ export function writeIssue(layout: Layout, input: NewIssueInput): Issue {
     : input.title?.trim()
       ? `# ${input.title.trim()}\n\n${prompt}`
       : prompt;
-  const dir = issueDir(layout, input.kind, status);
+  const dir = issueDirUnder(root, input.kind, status);
   mkdirSync(dir, { recursive: true });
   const abs = join(dir, `${slug}.md`);
   writeFileSync(abs, serializeIssueFile(front, body || slug), "utf8");
-  const issue = readIssue(layout, input.kind, status, slug);
+  const issue = readIssueUnder(root, input.kind, status, slug);
   if (!issue) throw new Error(`failed to write issue ${slug}`);
   return issue;
+}
+
+/**
+ * Write a NEW issue into a mounted repo's `.machine_code/issues/` tree — the
+ * single allowed write under a readonly mount. Requires `gitRoot` and
+ * `machineCodePresent` (the command layer gates this). Ownership stays with
+ * the mount: no feature branch, no worktree, no push — building a remote
+ * issue is a separate future slice. This is NOT a local curation change, so
+ * it never calls recordChangedIssue; the caller must not record it.
+ */
+export function writeRemoteIssue(mountRoot: string, input: NewIssueInput): Issue {
+  const status = input.status ?? (input.kind === "ideas" ? "needs-research" : "todo");
+  return writeIssueAt(mountRoot, input, { scriptsRoot: mountRoot });
 }
 
 /** Update just the review gate, preserving the header and body. Legacy `---`
@@ -756,19 +859,39 @@ export function updateIssueReview(layout: Layout, slug: string, review: ReviewMo
 export function updateIssueContents(
   layout: Layout,
   slug: string,
-  patch: {
-    prompt: string;
-    priority?: string;
-    tags?: string[];
-    depends?: string[];
-    files?: string[];
-    acceptance?: string[];
-    keywords?: string[];
-    verification?: "direct" | "verified";
-    review?: ReviewMode;
-  },
+  patch: ContentsPatch,
 ): Issue | null {
-  const issue = findIssue(layout, slug);
+  return updateIssueContentsUnder(layout.repoRoot, slug, patch);
+}
+
+/** Remote contents update: resolved against a mounted repo's `.machine_code/
+ * issues` tree instead of this repo's. The command layer calls this for a
+ * remote-mount issue:update and MUST NOT record a local curation change. */
+export function updateRemoteIssueContents(
+  mountRoot: string,
+  slug: string,
+  patch: ContentsPatch,
+): Issue | null {
+  return updateIssueContentsUnder(mountRoot, slug, patch);
+}
+
+/** Editable header/body fields an issue update may rewrite. */
+interface ContentsPatch {
+  prompt: string;
+  priority?: string;
+  tags?: string[];
+  depends?: string[];
+  files?: string[];
+  acceptance?: string[];
+  keywords?: string[];
+  verification?: "direct" | "verified";
+  review?: ReviewMode;
+}
+
+/** Contents-update body resolved against an arbitrary root's `.machine_code/
+ * issues` tree — the local repo root or a mounted repo's root. */
+function updateIssueContentsUnder(root: string, slug: string, patch: ContentsPatch): Issue | null {
+  const issue = findIssueUnder(root, slug);
   if (!issue) return null;
   const text = readFileSync(issue.path, "utf8");
   const { front } = parseIssueFile(text);
@@ -819,7 +942,7 @@ export function updateIssueContents(
   if (patch.review !== undefined) front.review = patch.review;
   const body = patch.prompt.trim() || issue.body;
   writeFileSync(issue.path, serializeIssueFile(front, body), "utf8");
-  return readIssue(layout, issue.kind, issue.status, slug);
+  return readIssueUnder(root, issue.kind, issue.status, slug);
 }
 
 /** Update durable issue metadata (commit reference, branch) without touching
@@ -829,29 +952,58 @@ export function updateIssueMeta(
   slug: string,
   patch: { commit?: string; branch?: string },
 ): Issue | null {
-  const issue = findIssue(layout, slug);
+  return updateIssueMetaUnder(layout.repoRoot, slug, patch);
+}
+
+/** Remote metadata update: resolved against a mounted repo's `.machine_code/
+ * issues` tree instead of this repo's. Caller MUST NOT record a local change. */
+export function updateRemoteIssueMeta(
+  mountRoot: string,
+  slug: string,
+  patch: { commit?: string; branch?: string },
+): Issue | null {
+  return updateIssueMetaUnder(mountRoot, slug, patch);
+}
+
+/** Metadata-update body resolved against an arbitrary root's `.machine_code/
+ * issues` tree — the local repo root or a mounted repo's root. */
+function updateIssueMetaUnder(root: string, slug: string, patch: { commit?: string; branch?: string }): Issue | null {
+  const issue = findIssueUnder(root, slug);
   if (!issue) return null;
   const text = readFileSync(issue.path, "utf8");
   const { front, body } = parseIssueFile(text);
   if (patch.commit !== undefined) front.commit = patch.commit;
   if (patch.branch !== undefined) front.branch = patch.branch;
   writeFileSync(issue.path, serializeIssueFile(front, body), "utf8");
-  return readIssue(layout, issue.kind, issue.status, slug);
+  return readIssueUnder(root, issue.kind, issue.status, slug);
 }
 
 /** Move work to another status by moving its file. */
 export function moveIssue(layout: Layout, slug: string, to: IssueStatus): Issue | null {
-  const issue = findIssue(layout, slug);
+  return moveIssueUnder(layout.repoRoot, slug, to);
+}
+
+/** Remote status move inside a mounted repo's `.machine_code/issues` tree.
+ * The command layer calls this for a remote-mount issue:update and MUST NOT
+ * record a local curation change. */
+export function moveRemoteIssue(mountRoot: string, slug: string, to: IssueStatus): Issue | null {
+  return moveIssueUnder(mountRoot, slug, to);
+}
+
+/** Move an issue's file between status dirs inside an arbitrary root's
+ * `.machine_code/issues` tree — the local repo root or a mounted repo's root. */
+function moveIssueUnder(root: string, slug: string, to: IssueStatus): Issue | null {
+  const issue = findIssueUnder(root, slug);
   if (!issue || issue.status === to) return issue;
   if (!legalStatus(issue.kind, to)) {
     throw new Error(`invalid status ${JSON.stringify(to)} for ${issue.kind} issue ${slug}`);
   }
-  const dir = issueDir(layout, issue.kind, to);
+  const dir = issueDirUnder(root, issue.kind, to);
   mkdirSync(dir, { recursive: true });
   const dest = join(dir, `${slug}.md`);
   writeFileSync(dest, readFileSync(issue.path, "utf8"), "utf8");
   rmSync(issue.path, { force: true });
-  return readIssue(layout, issue.kind, to, slug);
+  return readIssueUnder(root, issue.kind, to, slug);
 }
 
 /** Whether `to` is a legal status for the item's kind. */

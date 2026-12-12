@@ -10,23 +10,39 @@
  *
  * Roles: architect may call issue:create and issue:update. Engineer and reference must not
  * call issue:create, issue:update, or issue:delete.
+ *
+ * Remote authoring: passing `mount` targets a mounted repo (an `.external/`
+ * descriptor that is a git repo with a `.machine_code/` tree). issue:list
+ * and issue:show read that mount's issues tree; issue:create and issue:update
+ * write a NEW issue under `.<mount>/.machine_code/issues/` — the single
+ * allowed write under a readonly mount. A remote write is NOT a local
+ * curation change: it never calls recordChangedIssue, so it can never trip
+ * this repo's issue-curation:verify gate. Writing a remote issue is
+ * architect-only and only permitted for git-repo-with-.machine_code mounts.
  */
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { layout } from "../paths.js";
+import { getExternalMounts } from "../external/env.js";
 import {
   findIssue,
   issueDir,
+  ISSUE_KINDS,
   legalStatus,
   listIssues,
+  listIssuesUnder,
+  findIssueUnder,
   moveIssue,
+  moveRemoteIssue,
   parseKind,
   safeIssuePath,
   statusesForKind,
   updateIssueContents,
   updateIssueMeta,
+  updateRemoteIssueContents,
+  updateRemoteIssueMeta,
   writeIssue,
-  ISSUE_KINDS,
+  writeRemoteIssue,
   type IssueKind,
   type IssueStatus,
 } from "../plan/issues.js";
@@ -115,6 +131,33 @@ function legalIssueDirs(repoRoot: string): Set<string> {
   return out;
 }
 
+/**
+ * Resolve a `mount:` target against the repo's `.external/` descriptors.
+ * Returns "local" when no mount was requested (the default). A requested
+ * mount must be a git repo with a `.machine_code/` tree (`gitRoot` and
+ * `machineCodePresent`): that is the only mount an architect may write remote
+ * issues into. Anything else is refused before any plan-layer call.
+ */
+function remoteMountRoot(
+  ctx: { repoRoot?: string; root: string },
+  mount: unknown,
+): { kind: "local" } | { kind: "remote"; root: string; name: string } | { kind: "invalid"; reason: string } {
+  const name = asString(mount);
+  if (!name) return { kind: "local" };
+  const { mounts } = getExternalMounts(ctx.repoRoot ?? ctx.root);
+  const hit = mounts.find((m) => m.name === name);
+  if (!hit) {
+    return { kind: "invalid", reason: `mount ${JSON.stringify(name)} is not a mounted folder; see the repo's .external/ descriptors` };
+  }
+  if (!hit.gitRoot) {
+    return { kind: "invalid", reason: `mount ${JSON.stringify(name)} is not a git repository; remote issue authoring needs a repo mount` };
+  }
+  if (!hit.machineCodePresent) {
+    return { kind: "invalid", reason: `mount ${JSON.stringify(name)} has no .machine_code tree; a repo mount must carry .machine_code/` };
+  }
+  return { kind: "remote", root: hit.gitRoot, name };
+}
+
 /** Append an issue rel to the run's changed-issue log for issue-curation:verify. */
 function recordChangedIssue(ctx: { runDir?: string }, rel: string): void {
   if (!ctx.runDir || !rel) return;
@@ -146,12 +189,16 @@ export function issueCommands(root: string): CommandSpec[] {
       schema: {
         kind: { type: "string", description: "Filter: ideas | features | bugs | references." },
         status: { type: "string", description: "Filter: a legal status dir (todo | needs-human-review | failed-gates | failed-human-review | blocked | done; ideas also needs-research | researched)." },
+        mount: { type: "string", description: "Scope to a mounted repo's issue tree instead of this repo: a mount name from the repo's .external/ descriptors. The mount must be a git repo with a .machine_code tree." },
       },
       readonly: true,
       timeoutMs: 10_000,
       handler: async (args, ctx) => {
         const kindFilter = (args.kind as string | undefined)?.trim();
         const statusFilter = (args.status as string | undefined)?.trim();
+        const remote = remoteMountRoot(ctx, args.mount);
+        if (remote.kind === "invalid") return { text: remote.reason, isError: true };
+        const listRoot = remote.kind === "remote" ? remote.root : (ctx.repoRoot ?? ctx.root);
         // Fail fast on bad filters: an unknown kind/status silently matches
         // nothing, and the model reads "no issues found" as "no issues exist"
         // (observed: 65-turn list/show loop over kind:"todo"). Same
@@ -181,7 +228,7 @@ export function issueCommands(root: string): CommandSpec[] {
           if (kindParsed && kind !== kindParsed) continue;
           if (statusFilter && status !== statusFilter) continue;
 
-          const fullDir = join((ctx.repoRoot ?? ctx.root), dir);
+          const fullDir = join(listRoot, dir);
           if (!existsSync(fullDir)) continue;
 
           let names: string[] = [];
@@ -195,7 +242,7 @@ export function issueCommands(root: string): CommandSpec[] {
           if (names.length === 0) continue;
 
           for (const slug of names) {
-            const issuePath = join((ctx.repoRoot ?? ctx.root), dir, `${slug}.md`);
+            const issuePath = join(listRoot, dir, `${slug}.md`);
             const text = existsSync(issuePath) ? readFileSync(issuePath, "utf8") : "";
             const meta = frontMatter(text);
             const firstLine = text.split("\n").find((l) => l.startsWith("# "));
@@ -223,23 +270,27 @@ export function issueCommands(root: string): CommandSpec[] {
       schema: {
         slug: { type: "string", description: "Issue slug (the filename without .md). Use issue:list to discover slugs." },
         path: { type: "string", description: "Explicit repo-relative path (.machine_code/issues/.../slug.md). Overrides slug." },
+        mount: { type: "string", description: "Read from a mounted repo's issue tree instead of this repo: a mount name from the repo's .external/ descriptors that is a git repo with a .machine_code tree." },
       },
       readonly: true,
       timeoutMs: 10_000,
       handler: async (args, ctx) => {
         const slug = (args.slug as string | undefined)?.trim();
         const path = (args.path as string | undefined)?.trim();
+        const remote = remoteMountRoot(ctx, args.mount);
+        if (remote.kind === "invalid") return { text: remote.reason, isError: true };
+        const showRoot = remote.kind === "remote" ? remote.root : (ctx.repoRoot ?? ctx.root);
 
         let issuePath: string | null = null;
         let issueText: string | null = null;
 
         if (path) {
-          const full = join((ctx.repoRoot ?? ctx.root), path);
+          const full = join(showRoot, path);
           if (!existsSync(full)) return { text: `file not found: ${path}`, isError: true };
           issuePath = path;
           issueText = readFileSync(full, "utf8");
         } else if (slug) {
-          const found = findIssueFile((ctx.repoRoot ?? ctx.root), slug);
+          const found = findIssueFile(showRoot, slug);
           if (!found) return { text: `issue not found: ${slug}. Use issue:list to find slugs.`, isError: true };
           issuePath = found.path;
           issueText = found.text;
@@ -276,10 +327,15 @@ export function issueCommands(root: string): CommandSpec[] {
         keywords: { type: "string", description: "Comma-separated search phrases." },
         references: { type: "string", description: "Comma-separated exact store citations." },
         path: { type: "string", description: "Optional explicit repo-relative path. Must equal the legal issueDir path." },
+        mount: { type: "string", description: "Write a NEW issue into a mounted repo's .machine_code/issues tree instead of this repo: a mount name from the repo's .external/ descriptors that is a git repo with a .machine_code tree. A remote write is not a local curation change and is never recorded for issue-curation:verify." },
       },
       readonly: false,
       timeoutMs: 10_000,
       handler: async (args, ctx) => {
+        const remote = remoteMountRoot(ctx, args.mount);
+        if (remote.kind === "invalid") return { text: remote.reason, isError: true };
+        const isRemote = remote.kind === "remote";
+        const repoRoot = isRemote ? remote.root : (ctx.repoRoot ?? ctx.root);
         const kindRaw = asString(args.kind);
         if (!kindRaw) return { text: "issue:create requires kind (ideas | features | bugs | references)", isError: true };
         const kind = parseKind(kindRaw);
@@ -300,14 +356,20 @@ export function issueCommands(root: string): CommandSpec[] {
           return { text: "bad slug \"untitled\": derive the slug from the behavior change (e.g. slug: \"cart-tax-display\")", isError: true };
         }
         const l = layout((ctx.repoRoot ?? ctx.root));
-        if (findIssue(l, slug)) return { text: `issue ${slug} already exists`, isError: true };
+        if (isRemote) {
+          // Remote authoring: refuse to shadow an issue that already exists in
+          // the mounted repo's own issues tree (listIssuesUnder).
+          if (findIssueUnder(repoRoot, slug)) return { text: `issue ${slug} already exists in mount`, isError: true };
+        } else {
+          if (findIssue(l, slug)) return { text: `issue ${slug} already exists`, isError: true };
+        }
         if (pathRaw) {
           const norm = normalizeRel(pathRaw);
           if (!safeIssuePath(l, norm)) return { text: `bad path ${JSON.stringify(pathRaw)}: escapes the worktree`, isError: true };
           if (!norm.startsWith(".machine_code/issues/") || !norm.endsWith(".md")) {
             return { text: `bad path ${JSON.stringify(pathRaw)}: only legal .machine_code/issues/ dirs from issueDir`, isError: true };
           }
-          const expected = expectedRelFor((ctx.repoRoot ?? ctx.root), kind, status, slug);
+          const expected = expectedRelFor(repoRoot, kind, status, slug);
           if (norm !== expected) {
             return { text: `bad path ${JSON.stringify(pathRaw)}: expected ${expected} (legal dirs come from issueDir)`, isError: true };
           }
@@ -352,7 +414,7 @@ export function issueCommands(root: string): CommandSpec[] {
           }
         }
         try {
-          const created = writeIssue(l, {
+          const payload = {
             kind,
             status,
             slug,
@@ -368,7 +430,17 @@ export function issueCommands(root: string): CommandSpec[] {
             ...(asList(args.references) ? { references: asList(args.references)! } : {}),
             verification: verificationRaw as "direct" | "verified",
             review: reviewRaw as "none" | "human",
-          });
+          };
+          if (isRemote) {
+            // Remote write: NOT a local curation change. It must never call
+            // recordChangedIssue, so a remote issue write can never trip this
+            // repo's issue-curation:verify gate. It writes under the mount's
+            // `.machine_code/issues/` tree and never touches this repo's
+            // .gitignore or script gates (the caller supplies acceptance).
+            const created = writeRemoteIssue(repoRoot, payload);
+            return { text: `created ${created.rel} on mount ${remote.name}`, isError: false };
+          }
+          const created = writeIssue(l, payload);
           recordChangedIssue(ctx, created.rel);
           return { text: `created ${created.rel}`, isError: false };
         } catch (error) {
@@ -397,11 +469,16 @@ export function issueCommands(root: string): CommandSpec[] {
         keywords: { type: "string", description: "Comma-separated search phrases." },
         commit: { type: "string", description: "Landing commit reference." },
         branch: { type: "string", description: "Feature branch name." },
+        mount: { type: "string", description: "Update an issue in a mounted repo's .machine_code/issues tree instead of this repo: a mount name from the repo's .external/ descriptors that is a git repo with a .machine_code tree. A remote update is not a local curation change and is never recorded for issue-curation:verify." },
       },
       readonly: false,
       timeoutMs: 10_000,
       handler: async (args, ctx) => {
         const l = layout((ctx.repoRoot ?? ctx.root));
+        const remote = remoteMountRoot(ctx, args.mount);
+        if (remote.kind === "invalid") return { text: remote.reason, isError: true };
+        const isRemote = remote.kind === "remote";
+        const repoRoot = isRemote ? remote.root : (ctx.repoRoot ?? ctx.root);
         const slugRaw = asString(args.slug);
         const pathRaw = asString(args.path);
         if (!slugRaw && !pathRaw) return { text: "issue:update requires slug or path", isError: true };
@@ -413,19 +490,21 @@ export function issueCommands(root: string): CommandSpec[] {
             return { text: `bad path ${JSON.stringify(pathRaw)}: only legal .machine_code/issues/ dirs from issueDir`, isError: true };
           }
           const dir = dirname(norm);
-          if (!legalIssueDirs((ctx.repoRoot ?? ctx.root)).has(dir)) {
+          if (!legalIssueDirs(repoRoot).has(dir)) {
             return { text: `bad path ${JSON.stringify(pathRaw)}: ${dir} is not a legal issueDir`, isError: true };
           }
-          const byPath = listIssues(l).find((entry) => entry.rel === norm);
+          const byPath = listIssuesUnder(repoRoot).find((entry) => entry.rel === norm);
           if (!byPath) return { text: `issue not found: ${pathRaw}`, isError: true };
           if (slug && byPath.slug !== slug) {
             return { text: `bad path ${JSON.stringify(pathRaw)}: does not match slug ${slug}`, isError: true };
           }
           slug = byPath.slug;
         }
-        const issue = findIssue(l, slug);
+        const issue = findIssueUnder(repoRoot, slug);
         if (!issue) return { text: `issue not found: ${slug}`, isError: true };
-        if (ctx.issuePath && issue.rel === ctx.issuePath) {
+        // The run's own issue is always a local repo issue; a remote target can
+        // never be the run's own issue, so only guard the local path.
+        if (!isRemote && ctx.issuePath && issue.rel === ctx.issuePath) {
           return { text: `refusing to update the run's own issue (${issue.rel}); the harness owns its status`, isError: true };
         }
         const statusRaw = asString(args.status);
@@ -460,7 +539,7 @@ export function issueCommands(root: string): CommandSpec[] {
             verificationRaw !== undefined ||
             reviewRaw !== undefined;
           if (hasContents) {
-            const updated = updateIssueContents(l, current, {
+            const patch = {
               prompt: asString(args.prompt) ?? issue.body,
               ...(args.priority !== undefined ? { priority: asString(args.priority) ?? "" } : {}),
               ...(args.tags !== undefined ? { tags: asList(args.tags) ?? [] } : {}),
@@ -470,27 +549,37 @@ export function issueCommands(root: string): CommandSpec[] {
               ...(args.keywords !== undefined ? { keywords: asList(args.keywords) ?? [] } : {}),
               ...(verificationRaw ? { verification: verificationRaw as "direct" | "verified" } : {}),
               ...(reviewRaw ? { review: reviewRaw as "none" | "human" } : {}),
-            });
+            };
+            const updated = isRemote
+              ? updateRemoteIssueContents(repoRoot, current, patch)
+              : updateIssueContents(l, current, patch);
             if (!updated) return { text: `issue not found: ${slug}`, isError: true };
           }
           const commitRaw = asString(args.commit);
           const branchRaw = asString(args.branch);
           if (commitRaw !== undefined || branchRaw !== undefined) {
-            const updated = updateIssueMeta(l, current, {
+            const metaPatch = {
               ...(commitRaw !== undefined ? { commit: commitRaw } : {}),
               ...(branchRaw !== undefined ? { branch: branchRaw } : {}),
-            });
+            };
+            const updated = isRemote
+              ? updateRemoteIssueMeta(repoRoot, current, metaPatch)
+              : updateIssueMeta(l, current, metaPatch);
             if (!updated) return { text: `issue not found: ${slug}`, isError: true };
           }
           if (statusRaw && statusRaw !== issue.status) {
-            const moved = moveIssue(l, current, statusRaw as IssueStatus);
+            const moved = isRemote
+              ? moveRemoteIssue(repoRoot, current, statusRaw as IssueStatus)
+              : moveIssue(l, current, statusRaw as IssueStatus);
             if (!moved) return { text: `issue not found: ${slug}`, isError: true };
-            recordChangedIssue(ctx, moved.rel);
-            return { text: `updated ${moved.rel}`, isError: false };
+            // A remote status move is not a local curation change: never
+            // record it into this repo's issue-curation:verify log.
+            if (!isRemote) recordChangedIssue(ctx, moved.rel);
+            return { text: `updated ${moved.rel}${isRemote ? ` on mount ${remote.name}` : ""}`, isError: false };
           }
-          const refreshed = findIssue(l, current);
-          if (refreshed) recordChangedIssue(ctx, refreshed.rel);
-          return { text: `updated ${refreshed ? refreshed.rel : current}`, isError: false };
+          const refreshed = isRemote ? findIssueUnder(repoRoot, current) : findIssue(l, current);
+          if (refreshed && !isRemote) recordChangedIssue(ctx, refreshed.rel);
+          return { text: `updated ${refreshed ? refreshed.rel : current}${isRemote ? ` on mount ${remote.name}` : ""}`, isError: false };
         } catch (error) {
           return { text: (error as Error).message, isError: true };
         }

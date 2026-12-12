@@ -89,29 +89,23 @@ function clip(value: string, cap: number): string {
 }
 
 function inferStopReason(status: RunStatus, events: readonly RunEvent[]): StopReason {
+  // A terminal status is the outcome of the whole run. A resumed run keeps
+  // the events from its earlier attempt, so an old `turn_cap` must not make a
+  // successful completion look capped. Only blocked/failed runs consult the
+  // cap events for the specific reason.
+  if (status === "completed") return "completed";
+  if (status === "cancelled") return "cancelled";
+  if (status === "interrupted") return "interrupted";
+  if (status === "paused") return "paused";
+  if (status === "awaiting_input") return "awaiting-input";
   if (events.some((event) => event.type === "turn_cap")) return "turn-cap";
   if (events.some((event) => event.type === "budget_exhausted")) return "budget";
   // A loop block is a checkpoint when the run later completes. Only a run
   // that actually stopped on the block is a loop.
-  if (status !== "completed" && events.some((event) => event.type === "loop_blocked")) return "loop";
-  switch (status) {
-    case "completed":
-      return "completed";
-    case "failed":
-      return "error";
-    case "blocked":
-      return "blocked";
-    case "interrupted":
-      return "interrupted";
-    case "paused":
-      return "paused";
-    case "awaiting_input":
-      return "awaiting-input";
-    case "cancelled":
-      return "cancelled";
-    default:
-      return "running";
-  }
+  if (events.some((event) => event.type === "loop_blocked")) return "loop";
+  if (status === "failed") return "error";
+  if (status === "blocked") return "blocked";
+  return "running";
 }
 
 function loopHeadline(loopReason: string | undefined): string {
@@ -175,9 +169,10 @@ export function summarizeRun(input: SummarizeInput): RunOutcome {
   const capEvent = events.find((event) => event.type === "turn_cap");
   const capTurns = num(capEvent?.turns);
   const loopReason = text(events.findLast((event) => event.type === "loop_blocked")?.reason) || undefined;
-  // The cap event is authoritative for a capped run. Otherwise use the
-  // recorder's turn count (old records counted model calls here).
-  const turns = capTurns || summary.turns;
+  // The cap event is authoritative only for a run that actually stopped on
+  // it. A resumed run that later completed keeps counting from the recorder;
+  // its old cap event is history.
+  const turns = status === "completed" ? summary.turns : capTurns || summary.turns;
 
   const tools = new Map<string, number>();
   const reads = new Map<string, number>();
