@@ -464,9 +464,17 @@ export function buildRunIndex(options: RunOptions): RunIndex {
     }
 
     const free = repoRuns.filter((run) => !runItemId(run));
+    // Question runs are readonly, terminal, and answer-only — give them their
+    // own section so they stay distinct from regular orphaned runs below.
+    const questions = free.filter((run) => run.question === true);
+    const untrackedOnly = free.filter((run) => run.question !== true);
+    const questionsId = `questions:${repoRoot}`;
+    if (pushSection(questionsId, "Questions", questions.length, depth, "untracked")) {
+      pushRuns(questions, depth + 1, questionsId);
+    }
     const untrackedId = `untracked:${repoRoot}`;
-    if (pushSection(untrackedId, "Untracked runs", free.length, depth, "untracked")) {
-      pushRuns(free, depth + 1, untrackedId);
+    if (pushSection(untrackedId, "Untracked runs", untrackedOnly.length, depth, "untracked")) {
+      pushRuns(untrackedOnly, depth + 1, untrackedId);
     }
   };
 
