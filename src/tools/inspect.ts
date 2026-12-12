@@ -12,9 +12,10 @@
  */
 import { Type, type Static } from "typebox";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { basename, join } from "node:path";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { basename, isAbsolute, join, sep } from "node:path";
 import { capText, isBinaryFile, numberLinesCapped, resolveWithin } from "./safety.js";
+import { getExternalMounts } from "../external/env.js";
 import { buildRepoMap, nestedDefinitionRange, rangeAround, symbolRange, type MapFile, type RepoMap } from "../map/deterministic.js";
 import { suggestTaskFilesFromMap, type SuggestedFile } from "../map/suggest.js";
 import type { ToolContext } from "./index.js";
@@ -112,6 +113,53 @@ function isFileOnDisk(root: string, query: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * External-mount read allowlist (deny-by-default). Returns the admitted
+ * absolute path — and the display label `rel` — when the caller path is an
+ * `external:<name>` marker or an absolute path that realpaths onto (or under)
+ * one of the currently listed mount sources. Returns null for anything else:
+ * a repo-relative path, an unknown marker, an absolute path outside the
+ * allowlist, or a repo with no mounts. The allowlist is re-derived from
+ * `.external/` descriptors on every call; nothing is cached here, so a mount
+ * removed after launch stops resolving immediately.
+ */
+function resolveExternalRead(root: string, rel: string): { abs: string; rel: string } | null {
+  const mounts = getExternalMounts(root).mounts;
+  if (mounts.length === 0) return null;
+  let request: string | null = null;
+  // `external:<name>` marker — resolve to the mount's source. The marker is
+  // the full query when a whole file is read and the anchor path otherwise;
+  // strip any numeric slice that may follow so anchors still resolve.
+  const marker = /^external:([A-Za-z0-9-]+)$/.exec(rel);
+  if (marker) {
+    const mount = mounts.find((m) => m.name === marker[1]);
+    request = mount ? mount.source : null;
+  } else if (isAbsolute(rel)) {
+    request = rel;
+  }
+  if (request === null) return null;
+  let realRequest: string;
+  try {
+    realRequest = realpathSync(request);
+  } catch {
+    return null; // source gone
+  }
+  const sources: string[] = [];
+  for (const mount of mounts) {
+    try {
+      sources.push(realpathSync(mount.source));
+    } catch {
+      // source gone — not admissible this call
+    }
+  }
+  if (
+    sources.some((src) => realRequest === src || realRequest.startsWith(src + sep))
+  ) {
+    return { abs: realRequest, rel };
+  }
+  return null;
 }
 
 function fileSlice(
@@ -294,14 +342,39 @@ export function inspectTool(ctx: ToolContext): AgentTool<typeof InspectParams> {
 
         // Mode 2 — anchored slice or whole file (this is the read path).
         const anchor = parseAnchor(query);
-        const queryIsFile = !anchor && isFileOnDisk(ctx.root, query);
-        if (anchor || queryIsFile) {
-          const rel = anchor ? anchor.path : query;
+        const anchorBase = anchor ? anchor.path : query;
+        const queryRel = anchorBase;
+        const queryIsFile = !anchor && isFileOnDisk(ctx.root, queryRel);
+        // External mounts are not in-repo files, so detect them separately:
+        // an `external:<name>` marker or an absolute path that realpaths onto a
+        // listed mount source is admitted here (deny-by-default, allowlist
+        // re-derived from .external/ descriptors on every call).
+        const externalRead = !queryIsFile ? resolveExternalRead(ctx.root, queryRel) : null;
+        // An absolute path outside the repo is only ever a valid read when it
+        // is an admitted mount. Anything else — an unlisted absolute path, an
+        // unknown external marker — is an escape and is refused with the same
+        // clear error resolveWithin would have produced, instead of leaking
+        // into search modes.
+        if ((isAbsolute(queryRel) || /^external:/.test(queryRel)) && !externalRead && !queryIsFile) {
+          return fail(`path escapes the worktree: ${queryRel}`);
+        }
+        if (anchor || queryIsFile || externalRead) {
+          const rel = queryRel;
           let abs: string;
-          try {
-            abs = resolveWithin(ctx.root, rel);
-          } catch (error) {
-            return fail(error instanceof Error ? error.message : String(error));
+          // An admitted external read carries its own absolute source. Use it
+          // directly: `external:<name>` markers are not in-repo paths (so
+          // resolveWithin's textual in-root check passes them through to a
+          // nonexistent `external:name` file), and an admitted absolute path
+          // crosses into the mount. For everything else, resolveWithin governs
+          // and its escape refusal is returned untouched.
+          if (externalRead) {
+            abs = externalRead.abs;
+          } else {
+            try {
+              abs = resolveWithin(ctx.root, rel);
+            } catch (error) {
+              return fail(error instanceof Error ? error.message : String(error));
+            }
           }
           if (!existsSync(abs)) return fail(`file not found: ${rel}`);
           if (isBinaryFile(abs)) return fail(`refusing to read binary file: ${rel}`);
