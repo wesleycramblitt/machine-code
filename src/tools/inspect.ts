@@ -12,9 +12,10 @@
  */
 import { Type, type Static } from "typebox";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { basename, isAbsolute, join } from "node:path";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import { allowlistUnderMount, capText, isBinaryFile, numberLinesCapped, resolveWithin } from "./safety.js";
+import { getExternalMounts } from "../external/env.js";
 import { buildRepoMap, nestedDefinitionRange, rangeAround, symbolRange, type MapFile, type RepoMap } from "../map/deterministic.js";
 import { suggestTaskFilesFromMap, type SuggestedFile } from "../map/suggest.js";
 import type { ToolContext } from "./index.js";
@@ -124,13 +125,66 @@ function isFileOnDisk(root: string, query: string): boolean {
  * `.external/` descriptors on every call; nothing is cached here, so a mount
  * removed after launch stops resolving immediately.
  */
+/** Cache of folder-mount dir -> source (deny-by-default allowlist source). */
+const externalSourceCache = new Map<string, string>();
+
 function resolveExternalRead(root: string, rel: string): { abs: string; rel: string } | null {
-  // Delegated to allowlistUnderMount: marker/absolute-path detection,
-  // realpath onto a listed mount source, and the deny-by-default verdict.
-  // The admitted path doubles as the absolute read source.
+  // `external:<name>` marker, optionally with a `/path` under a folder mount's
+  // source. A bare marker admits the mount source itself; a suffixed path is a
+  // per-file allowlist entry admitted only when it names an existing file under
+  // the source and stays inside it. Anything else — an unknown marker, an
+  // escaping subpath, a file absent from the mount — is refused.
+  const marker = /^external:([A-Za-z0-9-]+)(?:\/([^]*))?$/.exec(rel);
+  if (marker) {
+    const name = marker[1];
+    const sub = marker[2];
+    let source = externalSourceCache.get(name);
+    if (source === undefined) {
+      const mount = getExternalMounts(root).mounts.find((m) => m.name === name);
+      if (!mount) return null;
+      source = mount.source; // dir -> source cached here
+      externalSourceCache.set(name, source);
+    }
+    let isDir = false;
+    try {
+      isDir = statSync(source).isDirectory();
+    } catch {
+      isDir = false;
+    }
+    // File mount: admit only the bare marker (the file itself), never a path.
+    if (!isDir) {
+      return sub === undefined ? { abs: source, rel: source } : null;
+    }
+    if (sub === undefined) return { abs: source, rel: source };
+    // Folder mount: per-file allowlist. Collect the source's files and admit
+    // the requested subpath only when it resolves to one of them.
+    const allowed = new Set<string>();
+    collectFolderFiles(source, allowed);
+    const joined = resolve(source, sub);
+    if (joined !== source && !joined.startsWith(source + sep)) return null;
+    if (!allowed.has(joined)) return null;
+    return { abs: joined, rel: joined };
+  }
+  // Otherwise delegate: absolute paths and repo-relative reads go through the
+  // shared allowlist (deny-by-default). The admitted path doubles as the read.
   const admitted = allowlistUnderMount(root, rel);
   if (!admitted.ok) return null;
   return { abs: admitted.rel, rel };
+}
+
+/** Recurse a directory, collecting absolute paths of every regular file in it. */
+function collectFolderFiles(dir: string, out: Set<string>): void {
+  let entries: import("node:fs").Dirent[];
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return; // unreadable subtree contributes nothing to the allowlist
+  }
+  for (const entry of entries) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) collectFolderFiles(full, out);
+    else if (entry.isFile()) out.add(full);
+  }
 }
 
 function fileSlice(
