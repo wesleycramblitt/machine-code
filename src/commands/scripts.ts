@@ -6,6 +6,14 @@
  * `script:<name>`. There is no project TOML and no manifest: the executable
  * file is the configuration. The first comment line is the description.
  *
+ * Discovery and execution are pinned to the root the caller passes — always
+ * the repository HEAD root, never a run worktree. The worktree is agent-
+ * editable, so a script written or edited there mid-run must never enter a
+ * command map or execute; preapproved repo-root scripts are the trusted
+ * surface. Specs therefore carry absolute paths: a command spawned with a
+ * different `cwd` (gates run inside the worktree) still executes the
+ * repo-root file, never the worktree's copy.
+ *
  * These commands are not handed to the model unless a caller explicitly adds
  * them to a command map. Gates and the composer use them; the agent uses the
  * typed core tools.
@@ -85,21 +93,25 @@ function discoverDir(root: string, dir: string): Candidate[] {
 }
 
 function invocation(candidate: Candidate): { binary: string; argv: string[] } {
-  if (candidate.executable) return { binary: candidate.rel, argv: [] };
+  // Absolute paths: a spec must execute the file under `scriptsRoot` (the
+  // HEAD repo root) even when the command runs with a different `cwd` —
+  // gates spawn inside the run worktree, and a relative path there would
+  // execute the worktree's agent-editable copy of the script.
+  if (candidate.executable) return { binary: candidate.abs, argv: [] };
   if (candidate.ext === ".sh" || candidate.ext === ".bash" || candidate.ext === ".zsh") {
-    return { binary: "bash", argv: [candidate.rel] };
+    return { binary: "bash", argv: [candidate.abs] };
   }
-  if (candidate.ext === ".fish") return { binary: "fish", argv: [candidate.rel] };
-  if (candidate.ext === ".py") return { binary: "python3", argv: [candidate.rel] };
+  if (candidate.ext === ".fish") return { binary: "fish", argv: [candidate.abs] };
+  if (candidate.ext === ".py") return { binary: "python3", argv: [candidate.abs] };
   if (candidate.ext === ".js" || candidate.ext === ".mjs" || candidate.ext === ".cjs") {
-    return { binary: "node", argv: [candidate.rel] };
+    return { binary: "node", argv: [candidate.abs] };
   }
-  if (candidate.ext === ".rb") return { binary: "ruby", argv: [candidate.rel] };
-  if (candidate.ext === ".php") return { binary: "php", argv: [candidate.rel] };
-  if (candidate.ext === ".pl") return { binary: "perl", argv: [candidate.rel] };
-  if (candidate.ext === ".lua") return { binary: "lua", argv: [candidate.rel] };
-  if (candidate.ext === ".r") return { binary: "Rscript", argv: [candidate.rel] };
-  return { binary: candidate.rel, argv: [] };
+  if (candidate.ext === ".rb") return { binary: "ruby", argv: [candidate.abs] };
+  if (candidate.ext === ".php") return { binary: "php", argv: [candidate.abs] };
+  if (candidate.ext === ".pl") return { binary: "perl", argv: [candidate.abs] };
+  if (candidate.ext === ".lua") return { binary: "lua", argv: [candidate.abs] };
+  if (candidate.ext === ".r") return { binary: "Rscript", argv: [candidate.abs] };
+  return { binary: candidate.abs, argv: [] };
 }
 
 function spec(candidate: Candidate): CommandSpec {
@@ -132,7 +144,9 @@ function ambiguousSpec(name: string, candidates: Candidate[]): CommandSpec {
   };
 }
 
-/** Discover repo-root scripts first, then legacy `.machine_code/scripts`. */
+/** Discover repo-root scripts first, then legacy `.machine_code/scripts`.
+ * `root` must be the repository HEAD root, never a run worktree: specs pin
+ * execution to files under `root`. */
 export function scriptCommands(root: string): Map<string, CommandSpec> {
   const byName = new Map<string, Candidate[]>();
   const add = (candidate: Candidate): void => {

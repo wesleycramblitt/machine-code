@@ -503,6 +503,11 @@ export async function runCommand(
   return { text: capped.text || "(no output)", isError: false };
 }
 
+/** Every command a process can dispatch: core tools, issue/reference/run
+ * commands, and — when `options.scriptsRoot` is set — project scripts.
+ * `scriptsRoot` must be the repository HEAD root, never a run worktree:
+ * worktree scripts are agent-editable and must never enter a command map.
+ * Maps handed to the model omit `scriptsRoot` entirely. */
 export function allCommands(
   layout: Layout,
   options: { scriptsRoot?: string } = {},

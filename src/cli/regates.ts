@@ -44,7 +44,10 @@ export async function cmdRegates(id: string | undefined, argv: string[]): Promis
   // Resolve the gates first: a run with nothing to prove should fail before
   // any worktree or repository state is touched.
   const issue = summary.itemId ? findIssue(l, summary.itemId) : null;
-  const gateCommands = allCommands(l, { scriptsRoot: summary.worktree || l.repoRoot });
+  // Scripts execute only from the HEAD repo root. The run worktree is agent-
+  // editable, so worktree scripts must never enter a command map (see
+  // src/commands/scripts.ts).
+  const gateCommands = allCommands(l, { scriptsRoot: l.repoRoot });
   const issueGates = issue ? resolveGates(issueToTaskPacket(issue), gateCommands) : [];
   if (issueGates.length === 0) {
     fail(`run ${id} has no acceptance gates${issue ? "" : " (no issue attached)"}; nothing to verify`);
@@ -75,7 +78,7 @@ export async function cmdRegates(id: string | undefined, argv: string[]): Promis
       fail(`run ${id} has no worktree and no branch to rebuild it from`);
     }
   }
-  const runGateCommands = allCommands(l, { scriptsRoot: toolRoot });
+  const runGateCommands = allCommands(l, { scriptsRoot: l.repoRoot });
 
   const recorder = RunRecorder.reopen(l, summary);
   recorder.setStatus("running", "regates");

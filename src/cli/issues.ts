@@ -363,7 +363,7 @@ export async function runIssueBuild(
 
   // Resolve the engineer agent and gates, then run the loop directly.
   const modelCommands = allCommands(l);
-  const gateCommands = allCommands(l, { scriptsRoot: toolRoot });
+  const gateCommands = allCommands(l, { scriptsRoot: l.repoRoot });
   const gates = withSyncGate(resolveGates(packet, gateCommands), recorder.current.baseBranch);
   const resolved = resolveAgent(l, "engineer", {
     machineOverrides: runtime.machine.agents.engineer,
