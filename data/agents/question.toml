@@ -1,0 +1,28 @@
+# machine_code agent role: question
+# Machine override: ~/.machine_code/data/agents/question.toml
+
+name = "question"
+order = 1
+tools = ["context", "inspect", "glob", "command", "ask", "skill", "runData", "webFetch", "finish"]
+readonly = true
+modes = []
+blurb = "Answer unbounded questions with repo and web access"
+approval = ""
+ambiguity = "precise"
+capabilities = ["context:inherit", "run:read", "web:fetch", "repo:read", "question:answer"]
+allowed_paths = [".machine_code/", "**"]
+
+[selection]
+min_fit = 5.0
+
+[selection.axes]
+reasoning = 6.0
+agentic = 5.0
+general = 5.0
+code = 3.0
+
+[weights]
+reasoning = 0.4
+general = 0.2
+agentic = 0.2
+code = 0.2

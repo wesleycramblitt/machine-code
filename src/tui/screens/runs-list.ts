@@ -10,6 +10,7 @@
 import { B, BL, C, D, DIM, G, GR, M, PURPLE_BG, R, RED, W, WHITE, Y, ago, agentTone, background, command, dim, fit, fmtMoney, fmtTokens, icon, joinCommands, pad, runIdFromEvent, selected, trunc, visible } from "../format.js";
 import { RUN_GROUP_LABELS, repoLabel, type RunGroup, type RunIndex, type RunRow } from "../runs.js";
 import type { RunSummary } from "../../state/runs.js";
+import { isQuestionRun } from "../../state/run-schema.js";
 import { windowedBody, type Viewport } from "./types.js";
 import { ISSUE_STATUS_STYLE, KIND_BG, KIND_FG, issueTone } from "./tones.js";
 
@@ -105,19 +106,22 @@ export function renderRunsList(props: RunsListProps): RunsListFrame {
       const run = row.run;
       const ask = run.status === "awaiting_input" ? ` ${Y}ASK${R}` : "";
       const reason = run.stopReason && run.stopReason !== "completed" ? ` ${D}${run.stopReason}${R}` : "";
+      // Question runs are read-only with the answer in finalText; the cyan
+      // QUESTION tag marks them in the list so an answer is easy to spot.
+      const questionTag = isQuestionRun(run) ? ` ${C}QUESTION${R}` : "";
       const repoTag = "";
       const right = cols < 50
         ? `${D}${fmtTokens(run.usage.totalTokens)} · ${ago(run.lastActivityAt)}${R}`
         : `${D}${fmtTokens(run.usage.totalTokens)} tok · ${fmtMoney(run.cost.actual)} · ${ago(run.lastActivityAt)}${R}`;
       if (runNarrow) {
-        const identity = `${indent}  ${icon(run.status)} ${D}${runSlugText(run)}${R}${ask}${reason}`;
+        const identity = `${indent}  ${icon(run.status)} ${D}${runSlugText(run)}${R}${questionTag}${ask}${reason}`;
         rendered.push(selected(` ${trunc(identity, Math.max(12, cols - visible(right) - 2))} ${right}`, isSelected));
         const agent = `${agentTone(run.agent)}${run.agent}${R}${repoTag}`;
         const request = run.request.replace(/\s+/g, " ").slice(0, 60);
         const detail = `${agent} ${D}${request}${R}`;
         rendered.push(selected(` ${indent}      ${trunc(detail, Math.max(12, cols - indent.length - 8))}`, isSelected));
       } else {
-        const left = `${indent}  ${icon(run.status)} ${D}${runSlugText(run)}${R} ${agentTone(run.agent)}${run.agent}${R}${repoTag}${ask}${reason}`;
+        const left = `${indent}  ${icon(run.status)} ${D}${runSlugText(run)}${R}${questionTag} ${agentTone(run.agent)}${run.agent}${R}${repoTag}${ask}${reason}`;
         const context = `  ${D}${run.request.replace(/\s+/g, " ").slice(0, 60)}${R}`;
         rendered.push(selected(` ${pad(left, Math.max(30, cols - visible(right) - visible(context) - 2))}${context}${right}`, isSelected));
       }
