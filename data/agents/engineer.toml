@@ -22,12 +22,6 @@ verification = "verified"
 
 [loop]
 progress_tools = ["edit", "write", "finish"]
-# A real multi-file feature can need 60-90 turns, especially when the build
-# gate finds one error at a time. The idle breaker is the read-loop guard;
-# the turn/call caps are only a ceiling for pathological runs.
-max_idle_turns = 20
-max_turns = 100
-max_calls = 180
 gate_failure = "The acceptance gate failed. Fix the code, then call `finish` again."
 
 [selection]

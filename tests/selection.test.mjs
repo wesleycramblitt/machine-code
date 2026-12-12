@@ -113,16 +113,21 @@ describe("pickWithContext floors", () => {
 });
 
 describe("role loop config", () => {
-  it("gives each role its own progress actions and caps", () => {
+  it("gives each role its own progress actions and leaves budgets opt-in", () => {
     const architect = agentDef(l, "architect");
     const engineer = agentDef(l, "engineer");
     const question = agentDef(l, "question");
     assert.deepEqual(architect.loop.progressCommands, ["issue:create", "issue:update"]);
     assert.ok(architect.loop.progressTools.includes("command"));
     assert.deepEqual(engineer.loop.progressTools, ["edit", "write", "finish"]);
-    assert.ok(engineer.loop.maxCalls > architect.loop.maxCalls);
     assert.deepEqual(question.loop.progressTools, ["ask", "finish"]);
-    assert.equal(question.loop.maxCalls, 40);
+    // The global 250-call ceiling and no-turn-cap behavior are the defaults;
+    // roles only get a tighter cap when their TOML asks for one.
+    assert.equal(architect.loop.maxCalls, undefined);
+    assert.equal(engineer.loop.maxCalls, undefined);
+    assert.equal(question.loop.maxCalls, undefined);
+    assert.equal(engineer.loop.maxIdleTurns, 0);
+    assert.equal(engineer.maxTurns, undefined);
   });
 });
 

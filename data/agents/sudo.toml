@@ -38,7 +38,4 @@ general = 0.1
 
 [loop]
 progress_tools = ["edit", "write", "command", "finish"]
-max_idle_turns = 12
-max_turns = 40
-max_calls = 80
 gate_failure = "The gate failed. Fix the result, then call `finish` again."
