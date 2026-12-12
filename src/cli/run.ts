@@ -353,7 +353,7 @@ export async function cmdRun(argv: string[]): Promise<number> {
         const keep: string[] = [];
         for (const name of rawExternals) {
           if (allowed.has(name)) keep.push(name);
-          else warn(`external ${name} is not a current allowlisted mount; skipping`);
+          else process.stderr.write(`warning: external ${name} is not a current allowlisted mount; skipping\n`);
         }
         if (keep.length > 0) contextInclude.externals = keep;
       }

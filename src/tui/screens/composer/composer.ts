@@ -31,6 +31,7 @@ import { listReferenceEntries } from "../../../references/store.js";
 import { readCachedMap } from "../../../map/deterministic.js";
 import { suggestHints, type FileHint } from "../../../map/suggest.js";
 import { getExternalMounts } from "../../../external/env.js";
+import { capFor } from "../../../context/preview.js";
 
 import { skillListItems, toolListItems, tokensForChars } from "../../tools.js";
 import { loadAvailability } from "../../../availability.js";

@@ -48,7 +48,7 @@ export interface ContextPreview {
   warnings: string[];
 }
 
-function capFor(file: string, cap: number): number {
+export function capFor(file: string, cap: number): number {
   try {
     return Math.min(cap, statSync(file).size);
   } catch {
