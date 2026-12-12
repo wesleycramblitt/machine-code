@@ -331,7 +331,7 @@ export async function cmdRun(argv: string[]): Promise<number> {
   let explicitFileInclude = false;
   if (contextIncludeFlag !== undefined) {
     try {
-      const raw = JSON.parse(contextIncludeFlag) as { files?: unknown; docs?: unknown; knowledge?: unknown; references?: unknown; issues?: unknown };
+      const raw = JSON.parse(contextIncludeFlag) as { files?: unknown; docs?: unknown; knowledge?: unknown; references?: unknown; issues?: unknown; externals?: unknown };
       const strings = (value: unknown): string[] | undefined =>
         Array.isArray(value)
           ? value.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
@@ -343,6 +343,20 @@ export async function cmdRun(argv: string[]): Promise<number> {
         issues: strings(raw.issues),
       };
       explicitFileInclude = (contextInclude.files?.length ?? 0) > 0;
+      // External mounts must be allowlisted against the repo's `.external/`
+      // descriptors: a stale composer selection (a mount since removed) is
+      // skipped with a warning, never allowed to throw the run.
+      const rawExternals = strings(raw.externals);
+      if (rawExternals && rawExternals.length > 0) {
+        const { getExternalMounts } = await import("../external/env.js");
+        const allowed = new Set(getExternalMounts(l.repoRoot).mounts.map((m) => m.name));
+        const keep: string[] = [];
+        for (const name of rawExternals) {
+          if (allowed.has(name)) keep.push(name);
+          else process.stderr.write(`warning: external ${name} is not a current allowlisted mount; skipping\n`);
+        }
+        if (keep.length > 0) contextInclude.externals = keep;
+      }
     } catch {
       fail("--context-include must be a JSON object");
     }
@@ -547,6 +561,7 @@ export async function cmdRun(argv: string[]): Promise<number> {
     ...(requireModel ? { model: preflight.selected.key } : {}),
     ...(minFit !== undefined ? { minFit: Number(minFit) } : {}),
     ...(minAxesSnapshot ? { minAxes: minAxesSnapshot } : {}),
+    ...(contextInclude?.externals && contextInclude.externals.length > 0 ? { externals: contextInclude.externals } : {}),
   };
 
   // Fork lineage: resolve the parent before the recorder exists so the child

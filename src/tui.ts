@@ -506,6 +506,10 @@ export async function runTui(): Promise<void> {
       s.newrun.prompt = forkIssue.prompt || s.newrun.item || "";
     }
     resetNewRunUi();
+    // Fork reproduces the parent's kept external mounts in the composer.
+    for (const name of s.newrun.externals ?? []) {
+      s.newRunContextIncluded.add(`external:${name}`);
+    }
     s.newRunParentId = summary.id;
     s.screen = "newrun";
     notify(`forked settings from ${summary.id.slice(-8)}; edit the request and start`);
@@ -639,7 +643,8 @@ export async function runTui(): Promise<void> {
     const includedFilesKey = [...s.newRunContextIncluded].filter((key) => key.startsWith("file:")).sort().join(",");
     const includedIssuesKey = [...s.newRunContextIncluded].filter((key) => key.startsWith("issue:")).sort().join(",");
     const includedRefsKey = [...s.newRunContextIncluded].filter((key) => key.startsWith("reference:")).sort().join(",");
-    const previewKey = `${s.newRunRepo}\0${s.newrun.item ?? ""}\0${s.newrun.agent}\0${skillModesKey}\0${includedFilesKey}\0${includedIssuesKey}\0${includedRefsKey}`;
+    const includedExternalsKey = [...s.newRunContextIncluded].filter((key) => key.startsWith("external:")).sort().join(",");
+    const previewKey = `${s.newRunRepo}\0${s.newrun.item ?? ""}\0${s.newrun.agent}\0${skillModesKey}\0${includedFilesKey}\0${includedIssuesKey}\0${includedRefsKey}\0${includedExternalsKey}`;
     const previewTtl = s.newRunInsert ? 60_000 : 5_000;
     if (
       !s.newRunPreviewCache ||
@@ -666,6 +671,9 @@ export async function runTui(): Promise<void> {
           references: [...s.newRunContextIncluded]
             .filter((key) => key.startsWith("reference:"))
             .map((key) => key.slice("reference:".length)),
+          externals: [...s.newRunContextIncluded]
+            .filter((key) => key.startsWith("external:"))
+            .map((key) => key.slice("external:".length)),
           defaultSkills: defaultSkillsFor({
             agent: s.newrun.agent,
             verification: newRunIssue?.verification ?? "direct",
@@ -858,13 +866,17 @@ export async function runTui(): Promise<void> {
     const includedReferences = [...s.newRunContextIncluded]
       .filter((key) => key.startsWith("reference:"))
       .map((key) => key.slice("reference:".length));
-    if (includedFiles.length > 0 || includedIssues.length > 0 || includedDocs.length > 0 || includedKnowledge.length > 0 || includedReferences.length > 0) {
+    const includedExternals = [...s.newRunContextIncluded]
+      .filter((key) => key.startsWith("external:"))
+      .map((key) => key.slice("external:".length));
+    if (includedFiles.length > 0 || includedIssues.length > 0 || includedDocs.length > 0 || includedKnowledge.length > 0 || includedReferences.length > 0 || includedExternals.length > 0) {
       args.push("--context-include", JSON.stringify({
         ...(includedFiles.length > 0 ? { files: includedFiles } : {}),
         ...(includedIssues.length > 0 ? { issues: includedIssues } : {}),
         ...(includedDocs.length > 0 ? { docs: includedDocs } : {}),
         ...(includedKnowledge.length > 0 ? { knowledge: includedKnowledge } : {}),
         ...(includedReferences.length > 0 ? { references: includedReferences } : {}),
+        ...(includedExternals.length > 0 ? { externals: includedExternals } : {}),
       }));
     }
     if (s.newRunSkillModes.size > 0) {
