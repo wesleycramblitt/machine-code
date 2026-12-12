@@ -8,8 +8,8 @@ import type { Layout } from "../paths.js";
 import { runProc } from "../proc.js";
 import { branchCheckedOutAt, branchExists, branchState, defaultBaseBranch, mainWorktreeRoot, removeWorktree, withMergeLock, type BranchState } from "../worktree.js";
 import { listAllRuns, listRuns, reconcileRun, RunRecorder, type RunSummary } from "../state/runs.js";
-import { findIssue, listIssues, moveIssue, writeIssue, type Issue, type IssueKind, type IssueStatus, parseKind, legalStatus, ISSUE_KINDS, statusesForKind } from "../plan/issues.js";
 import { overlapFootprints } from "../plan/overlap.js";
+import { findIssue, listIssues, moveIssue, writeIssue, type Issue, type IssueKind, type IssueStatus, parseKind, legalStatus, ISSUE_KINDS, statusesForKind, isExternalDep, parseExternalDep } from "../plan/issues.js";
 import { runItemId } from "../plan/lifecycle.js";
 import { runMainBuild } from "../commands/build.js";
 import { syncWorktreeWithMain } from "./sync.js";
@@ -107,13 +107,22 @@ export function unmetDepends(layout: Layout, issue: Issue): string[] {
       .map((candidate) => candidate.slug),
   );
   const known = new Set(issues.map((candidate) => candidate.slug));
-  return issue.depends.filter((dep) => dep !== issue.slug && known.has(dep) && !satisfied.has(dep));
+  return issue.depends.filter(
+    (dep) =>
+      dep !== issue.slug &&
+      !isExternalDep(dep) && // ext: deps resolve read-only against a mounted repo; never locally blocking
+      known.has(dep) &&
+      !satisfied.has(dep),
+  );
 }
 
 /** Depends slugs that do not name any issue (typo, rename, deletion). */
 export function unknownDepends(layout: Layout, issue: Issue): string[] {
   const known = new Set(listIssues(layout).map((candidate) => candidate.slug));
-  return issue.depends.filter((dep) => dep !== issue.slug && !known.has(dep));
+  // An ext: dep names a remote issue in a mounted repo, resolved read-only
+  // there as cross-repo attention, never as a local lookup — so it is not an
+  // unknown/typo dep either. Callers surface it as cross-repo attention.
+  return issue.depends.filter((dep) => dep !== issue.slug && !isExternalDep(dep) && !known.has(dep));
 }
 
 export interface ActiveFileConflict {
@@ -169,7 +178,15 @@ export function planIssueWaves(layout: Layout, maxParallel: number): string[][] 
     const ready = [...pending.values()]
       // Unknown dependencies are ignored, matching unmetDepends: a stale slug
       // must not stall the whole wave forever.
-      .filter((issue) => issue.depends.every((dep) => dep === issue.slug || !known.has(dep) || satisfied.has(dep)))
+      .filter((issue) =>
+        // Unknown dependencies are ignored, matching unmetDepends: a stale slug
+        // must not stall the whole wave forever. An ext: dep is always treated
+        // as unknown-so-non-blocking: a remote issue in a mounted repo is never
+        // a scheduling gate (resolved read-only as cross-repo attention only).
+        issue.depends.every(
+          (dep) => dep === issue.slug || isExternalDep(dep) || !known.has(dep) || satisfied.has(dep),
+        ),
+      )
       .sort(
         (a, b) =>
           (PRIORITY_RANK[a.priority] ?? 1) - (PRIORITY_RANK[b.priority] ?? 1) ||

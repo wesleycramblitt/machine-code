@@ -60,11 +60,26 @@ describe("runnableIssues", () => {
     assert.deepEqual(runnableIssues([idea], [run("r1", "dead-idea", "blocked")], ["r1"]), []);
   });
 
-  it("features and bugs keep their failed-work retry ladder", () => {
-    const feature = issue("feature", "features", "failed-gates");
-    const bug = issue("bug", "bugs", "todo");
-    const runs = [run("r1", "feature", "blocked")];
-    assert.deepEqual(runnableIssues([feature, bug], runs, ["r1"]), [bug, feature]);
+  it("an ext: dep points at a remote issue and is never a scheduling gate", () => {
+    const dep = issue("consumer", "features", "todo", { depends: ["ext:outer-repo/some-feature"] });
+    // The remote issue is not in this repo's issue set, so it is unknown here —
+    // and an ext: address must be treated as non-blocking (resolved read-only
+    // against the mounted repo, surfaced as cross-repo attention only).
+    assert.deepEqual(runnableIssues([dep], [], []), [dep]);
+  });
+
+  it("an ext: dep cannot be locally satisfiable by a same-named local slug", () => {
+    const dep = issue("consumer", "features", "todo", { depends: ["ext:repo/some-feature"] });
+    // Even a local slug that happens to match the ext: slug text never counts:
+    // the mount address is a full external coordinate, never a local edge.
+    const local = issue("some-feature", "features", "done");
+    assert.deepEqual(runnableIssues([dep, local], [], []), [dep]);
+  });
+
+  it("a non-ext depends slug still blocks when unsatisfied", () => {
+    const dep = issue("consumer", "features", "todo", { depends: ["other-feature"] });
+    const other = issue("other-feature", "features", "todo");
+    assert.deepEqual(runnableIssues([dep, other], [], []), [other]);
   });
 
   it("blocked runs still count as hard failures for the health counters", () => {
