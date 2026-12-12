@@ -49,12 +49,25 @@ export function withSyncGate(gates: readonly GateSpec[], baseBranch?: string): G
  * Resolve the gate set from the issue's declared acceptance commands.
  * Only the issue's explicit acceptance list is used. No implicit gates.
  * If the issue has no acceptance, the change completes directly.
+ *
+ * The old `script:build` / `script:test` gate names, still declared by every
+ * feature issue, are normalized to the immutable Makefile targets. This keeps
+ * stored issues working while the runner always runs `make build` / `make test`.
  */
 export function resolveGates(
   packet: TaskPacket,
   _commands?: ReadonlyMap<string, CommandSpec>,
 ): GateSpec[] {
-  return packet.acceptance.map((a) => ({ command: a.command, args: a.args ?? {}, required: true }));
+  const normalize = (command: string): string => {
+    if (command === "script:build") return "make:build";
+    if (command === "script:test") return "make:test";
+    return command;
+  };
+  return packet.acceptance.map((a) => ({
+    command: normalize(a.command),
+    args: a.args ?? {},
+    required: true,
+  }));
 }
 
 /** Full failure log for the repair pass. Exit code is the contract. */

@@ -73,7 +73,23 @@ function asGitRef(value: unknown): string | undefined {
   return value;
 }
 
+/** Raw `make <target>` gate commands. Run against the worktree root where the
+ * repo Makefile lives; spawned via the typed command binary path, never a
+ * shell. These are the immutable gate surface — the runner dispatches gates
+ * through them, and the build/test/clean targets are declared in the Makefile
+ * that ships in the repo. */
+const MAKE_COMMANDS: CommandSpec[] = ["build", "test", "clean"].map((target) => ({
+  name: `make:${target}`,
+  description: `Run the repo Makefile target \`${target}\` (acceptance gate).`,
+  binary: "make",
+  args: () => [target],
+  schema: {},
+  readonly: false,
+  timeoutMs: 300_000,
+}));
+
 const SPECS: CommandSpec[] = [
+  ...MAKE_COMMANDS,
   {
     name: "core:status",
     description:
