@@ -25,6 +25,8 @@ import { isPidAlive, listAllRuns, listProjects, readRun, sendControl, type RunEv
 import { summarizeRun, readStateView } from "./state/outcome.js";
 import { appendInbox, latestUnansweredQuestion, readInbox } from "./state/question.js";
 import { injectPrompt } from "./state/transcript.js";
+import { issueToTaskPacket } from "./tasks/issue.js";
+import { resolveGates } from "./verify.js";
 import { headerCounts, sortRuns } from "./tui/status.js";
 import {
   RUN_GROUPS,
@@ -196,14 +198,32 @@ export async function runTui(): Promise<void> {
     s.toastAt = Date.now();
   };
 
+  /**
+   * Acceptance gate commands the run's attached issue proves at close
+   * (make:build, make:test, ...), resolved exactly as the runner resolves
+   * them before finishing. Cached briefly like the changes summary:
+   * findRunDetail runs every draw tick and findIssue re-reads every issue
+   * file, so the scan must not repeat each frame.
+   */
+  let gatesCache: { runId: string; at: number; commands: string[] } | null = null;
+  const acceptanceGatesFor = (runLayout: Layout, summary: RunSummary): string[] => {
+    if (gatesCache && gatesCache.runId === summary.id && Date.now() - gatesCache.at < 4_000) {
+      return gatesCache.commands;
+    }
+    const issue = summary.itemId ? findIssue(runLayout, summary.itemId) : null;
+    const commands = issue ? resolveGates(issueToTaskPacket(issue)).map((gate) => gate.command) : [];
+    gatesCache = { runId: summary.id, at: Date.now(), commands };
+    return commands;
+  };
+
   const findRunDetail = (id: string): RunDetail | null => {
     const local = readRun(l, id);
-    if (local) return { layout: l, summary: local.summary, events: local.events, dir: join(l.runsDir, id) };
+    if (local) return { layout: l, summary: local.summary, events: local.events, dir: join(l.runsDir, id), acceptanceGates: acceptanceGatesFor(l, local.summary) };
     for (const project of listAllRuns(l.home).map((run) => run.repoRoot)) {
       if (!project) continue;
       const rl = layout(project);
       const found = readRun(rl, id);
-      if (found) return { layout: rl, summary: found.summary, events: found.events, dir: join(rl.runsDir, id) };
+      if (found) return { layout: rl, summary: found.summary, events: found.events, dir: join(rl.runsDir, id), acceptanceGates: acceptanceGatesFor(rl, found.summary) };
     }
     return null;
   };

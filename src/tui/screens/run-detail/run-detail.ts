@@ -1376,6 +1376,17 @@ export function renderRunDetail(props: RunDetailProps): RunDetailFrame {
       }
       body = clipLines(lines, bodyH);
     } else if (section === "context") {
+      // Acceptance gates: the commands that verify this run after finish.
+      // They come from the attached issue's acceptance list via the same
+      // resolution the runner uses, so the screen and the gate pass agree.
+      // Read-only display; per-run gate config is a later decision.
+      if (detail.acceptanceGates.length > 0) {
+        lines.push(` ${B}${G}Acceptance gates${R} ${D}${detail.acceptanceGates.length} command(s) after finish${R}`);
+        for (const command of detail.acceptanceGates) {
+          lines.push(`  ${G}✓${R} ${W}${trunc(command, Math.max(20, cols - 10))}${R}`);
+        }
+        lines.push("");
+      }
       if (!context) lines.push(` ${D}No context manifest recorded.${R}`);
       else {
         lines.push(` ${B}${C}Context manifest${R} ${D}${context.chars.toLocaleString()} chars / ${context.sources.length} sources${R}`);
