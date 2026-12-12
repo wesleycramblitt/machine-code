@@ -28,6 +28,13 @@ export interface RunDetailData {
   summary: RunSummary;
   events: RunEvent[];
   dir: string;
+  /**
+   * Acceptance gate commands this run proves at close (make:build,
+   * make:test, ...), resolved from the attached issue; the runner-owned
+   * sync gate is not part of the issue's contract and stays out. Empty
+   * when the run has no issue or the issue declares no acceptance.
+   */
+  acceptanceGates: string[];
 }
 
 export interface RunDetailProps {
