@@ -1010,7 +1010,7 @@ export function renderRunDetail(props: RunDetailProps): RunDetailFrame {
           spans.push({ start, end: eventLines.length, rep: group.first, band: start, expanded: expandedEvent });
           continue;
         }
-        if (type === "run_start") eventLines.push(`${prefix} ${GR}${time}${R} ${C}▶ start${R} ${agentTone(String(event.agent))}${event.agent}${R}`);
+        if (type === "run_start") eventLines.push(`${prefix} ${GR}${time}${R} ${C}▶${R} ${W}${trunc(describeTimelineEvent(event), Math.max(16, cols - 8))}${R}`);
         else if (type === "model_select") {
           if (event.error) eventLines.push(`${prefix} ${GR}${time}${R} ${RED}select error ${String(event.error)}${R}`);
           else {
@@ -1163,44 +1163,57 @@ export function renderRunDetail(props: RunDetailProps): RunDetailFrame {
               if (lines.length > preview.length) eventLines.push(`    ${D}… (${lines.length - preview.length} more; space to expand)${R}`);
             }
           }
-        } else if (type === "gates") {
-          const results = Array.isArray(event.results) ? (event.results as Array<{ passed?: boolean; command?: string }>) : [];
-          eventLines.push(`${prefix} ${GR}${time}${R} ${B}⊞ gates${R} ${event.passed ? `${G}PASS${R}` : `${RED}FAIL${R}`}`);
-          if (!expandedEvent && !event.passed) {
-            // A failing gate's command is the actionable part.
-            for (const gate of results.filter((gate) => !gate.passed).slice(0, 2)) {
-              eventLines.push(`    ${RED}✗${R} ${trunc(String(gate.command ?? ""), Math.max(16, cols - 10))}`);
+        } else if (type === "run_summary") {
+          // The person-written decisions+work record wraps into complete
+          // sentences under one closing sentence, so the timeline body and the
+          // overview Summary section share the same voice.
+          eventLines.push(`${prefix} ${GR}${time}${R} ${B}${G}summary${R} ${D}${trunc(describeTimelineEvent(event), Math.max(16, cols - 8))}${R}`);
+          const bodyText = (s.finalText ?? "").trim();
+          const sentences = bodyText ? bodyText.split(/\n{2,}|(?<=[.!?])\s+/) : [];
+          const shown = expandedEvent ? sentences : sentences.slice(0, 5);
+          if (!expandedEvent && sentences.length > shown.length) {
+            eventLines.push(`    ${D}(… ${sentences.length - shown.length} more; space to expand)${R}`);
+          }
+          for (const sentenceLine of shown) {
+            for (const wrapped of wrapText(sentenceLine, Math.max(30, cols - 6))) eventLines.push(`    ${W}${wrapped}${R}`);
+          }
+        } else {
+          const sentence = describeTimelineEvent(event);
+          const tone =
+            type === "run_end"
+              ? statusColor(String(event.status))
+              : type === "gates"
+                ? (event.passed ? G : RED)
+                : type === "error_classified" || type === "malformed_tool_call" || type === "loop_blocked"
+                  ? RED
+                  : type === "retry" || type === "turn_cap" || type === "budget_exhausted"
+                    ? Y
+                    : type === "child_spawned" || type === "child_completed"
+                      ? M
+                      : type === "context_assembled"
+                        ? BL
+                        : W;
+          eventLines.push(`${prefix} ${GR}${time}${R} ${tone}${trunc(sentence, Math.max(16, cols - 8))}${R}`);
+          // A failing gate's command is still the actionable detail; the
+          // complete-sentence line above already names the first failure.
+          if (type === "gates" && !event.passed && Array.isArray(event.results) && (expandedEvent || !event.passed)) {
+            const results = event.results as Array<{ passed?: boolean; command?: string }>;
+            const failed = results.filter((gate) => gate.passed !== true);
+            if (!expandedEvent) {
+              for (const gate of failed.slice(0, 2)) {
+                eventLines.push(`    ${RED}✗${R} ${trunc(String(gate.command ?? ""), Math.max(16, cols - 10))}`);
+              }
+            } else {
+              for (const gate of results) eventLines.push(`    ${gate.passed ? `${G}✓` : `${RED}✗`}${R} ${gate.command}`);
             }
           }
-          if (expandedEvent && Array.isArray(event.results)) {
-            for (const gate of results) eventLines.push(`    ${gate.passed ? `${G}✓` : `${RED}✗`}${R} ${gate.command}`);
+          if (type === "error_classified") {
+            const msg = String(event.message ?? "");
+            if (msg && expandedEvent) {
+              for (const wrapped of wrapText(msg, Math.max(30, cols - 6))) eventLines.push(`    ${D}${wrapped}${R}`);
+            }
           }
-        } else if (type === "error_classified") {
-          const msg = String(event.message ?? "");
-          eventLines.push(`${prefix} ${GR}${time}${R} ${RED}⚠ ${String(event.kind)}${R}${msg ? ` ${D}${trunc(msg, Math.max(20, cols - 30))}${R}` : ""}`);
         }
-        else if (type === "malformed_tool_call") eventLines.push(`${prefix} ${GR}${time}${R} ${RED}⚠ malformed tool call${R} ${D}${String(event.model ?? "")}${R}`);
-        else if (type === "retry") eventLines.push(`${prefix} ${GR}${time}${R} ${Y}↻ retry${R} ${D}${String(event.failedModel)}${R}`);
-        else if (type === "control") eventLines.push(`${prefix} ${GR}${time}${R} ${Y}⌘ ${String(event.action)}${R}`);
-        else if (type === "run_end") eventLines.push(`${prefix} ${GR}${time}${R} ${statusColor(String(event.status))}■ ${String(event.status).toUpperCase()}${R}`);
-        else if (type === "child_spawned") eventLines.push(`${prefix} ${GR}${time}${R} ${M}↳ child${R} ${C}${String(event.childRunId ?? "").slice(-8)}${R} ${agentTone(String(event.role ?? ""))}${String(event.role ?? "")}${R}`);
-        else if (type === "child_completed") eventLines.push(`${prefix} ${GR}${time}${R} ${M}↲ child done${R} ${C}${String(event.childRunId ?? "").slice(-8)}${R} ${String(event.status ?? "")}`);
-        else if (type === "run_summary") eventLines.push(`${prefix} ${GR}${time}${R} ${B}${G}summary${R} ${D}${String(event.headline ?? event.stopReason ?? "")}${R}`);
-        else if (type === "turn_cap") eventLines.push(`${prefix} ${GR}${time}${R} ${Y}turn cap${R} ${D}${String(event.turns ?? "")} turns${R}`);
-        else if (type === "budget_exhausted") eventLines.push(`${prefix} ${GR}${time}${R} ${Y}budget exhausted${R} ${D}${String(event.totalTokens ?? "")} tok${R}`);
-        else if (type === "loop_blocked") {
-          const reason =
-            event.reason === "no-progress"
-              ? `no progress after ${String(event.noProgressCalls ?? "?")} research call(s)`
-              : event.reason === "next-required"
-                ? "no next action recorded"
-                : event.reason === "plan-required"
-                  ? "no concrete build plan recorded"
-                  : String(event.tool ?? "");
-          eventLines.push(`${prefix} ${GR}${time}${R} ${RED}loop blocked${R} ${D}${reason}${R}`);
-        }
-        else if (type === "context_assembled") eventLines.push(`${prefix} ${GR}${time}${R} ${BL}context${R} ${D}${fmtTokens(Number(event.chars ?? 0))} chars${R}`);
-        else eventLines.push(`${prefix} ${GR}${time}${R} ${D}${type}${R}`);
       }
       if (eventLines.length === 0) {
         lines.push(` ${D}(no timeline events yet)${R}`);
