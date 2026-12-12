@@ -21,6 +21,7 @@ import describeToolSentence, {
 import { scrollLines, selectableLines } from "../../scroll.js";
 import { contextUsage, readContextManifest, relatedRuns, thinkingChunks, touchedPaths, type ThinkingChunk } from "../../../report/run.js";
 import { latestUnansweredQuestion, readInbox } from "../../../state/question.js";
+import { isQuestionRun } from "../../../state/run-schema.js";
 import { reconcileProcessRecords } from "../../../processes/reconcile.js";
 import { readLogTail } from "../../../processes/logs.js";
 import { CAPABILITY_AXES } from "../../../config.js";
@@ -825,6 +826,9 @@ export function renderRunDetail(props: RunDetailProps): RunDetailFrame {
       ...(["running", "awaiting_input", "paused"].includes(s.status)
         ? [hint("i", s.status === "running" ? "interrupt" : "cancel", RED)]
         : []),
+      // Question runs are read-only (no gate/change/resume semantics), so
+      // name them plainly whenever the answer is not yet available.
+      ...(isQuestionRun(s) && !s.finalText ? [hint("Q", "question run", C)] : []),
       ...(section === "timeline"
         ? [
             hint("j/k", "move", Y),
@@ -904,6 +908,14 @@ export function renderRunDetail(props: RunDetailProps): RunDetailFrame {
       if (s.status === "completed" && s.finalText && s.finalText.trim()) {
         lines.push("", ` ${B}${W}Summary${R} ${D}decisions + work${R}`);
         for (const line of wrapText(s.finalText.trim(), cols - 4)) lines.push(`  ${line}${R}`);
+      }
+      // Question runs are read-only: no gates, no changes, no closing summary.
+      // The answer is the deliverable, so surface finalText as a highlighted
+      // block instead of burying it in the timeline. Shown whenever the run
+      // has produced a final answer, regardless of its terminal status.
+      if (isQuestionRun(s) && s.finalText && s.finalText.trim()) {
+        lines.push("", ` ${B}${G}Answer${R}`);
+        for (const line of wrapText(s.finalText.trim(), cols - 4)) lines.push(`  ${G}${line}${R}`);
       }
       const lastThinking = thinking.length > 0 ? thinking[thinking.length - 1] : undefined;
       if (lastThinking) {
