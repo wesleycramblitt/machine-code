@@ -27,6 +27,7 @@ import { summarizeRun, readStateView } from "../state/outcome.js";
 import { isTimelineEvent } from "../tui/timeline.js";
 import { loadTranscript, repairResumeTail } from "../state/transcript.js";
 import { ENGINEER_WORK_STATUSES, appendIssueGateFailure, ensureIssueVerification, findIssue, gateFailureAttempts, kindTag, moveIssue, writeIssue } from "../plan/issues.js";
+import { agentForIssue } from "../plan/lifecycle.js";
 import { suggestHints, suggestionText, withKeywordTerms } from "../map/suggest.js";
 import { defaultSkillsFor, skillMetas } from "../context/references.js";
 import { issueToTaskPacket, unmetDepends, unknownDepends, satisfiedDepends, activeFileConflicts } from "../tasks/issue.js";
@@ -191,12 +192,11 @@ export async function cmdRun(argv: string[]): Promise<number> {
     }
     // Sudo runs untracked (no worktree, no branch to push), so it does not
     // need a remote; every other agent builds branches that merge back.
-    const skipRemoteCheck = normalizedAgent === "sudo";
-    const remoteCheck = skipRemoteCheck
-      ? { code: 0, stdout: "", outcome: "exit" as const }
-      : await runProc("git", ["remote", "-v"], { cwd: l.repoRoot, timeoutMs: 10_000 });
-    if (remoteCheck.outcome === "spawn-error" || remoteCheck.code !== 0 || !remoteCheck.stdout.trim()) {
-      fail("no git remote configured. machine_code requires a remote (e.g. `git remote add origin <url>`).");
+    if (normalizedAgent !== "sudo") {
+      const remoteCheck = await runProc("git", ["remote", "-v"], { cwd: l.repoRoot, timeoutMs: 10_000 });
+      if (remoteCheck.outcome === "spawn-error" || remoteCheck.code !== 0 || !remoteCheck.stdout.trim()) {
+        fail("no git remote configured. machine_code requires a remote (e.g. `git remote add origin <url>`).");
+      }
     }
   }
 
@@ -222,6 +222,13 @@ export async function cmdRun(argv: string[]): Promise<number> {
     }
     if (issueAgent === "engineer" && (issue.kind === "ideas" || issue.kind === "references")) {
       fail(`issue ${itemSlug} is ${issue.kind}; engineer only builds features/bugs`);
+    }
+    // Question and sudo runs are untracked by design. Attaching an issue lets
+    // the question role file Idea issues while researching a bug/feature; that
+    // is how a "feature" run ended up creating an issue and answering that a
+    // bug did not exist. Keep both roles bare.
+    if (issueAgent === "question" || issueAgent === "sudo") {
+      fail(`${issueAgent} runs are untracked and cannot attach an issue; start it without --item`);
     }
     // Reference: work from todo only — bundles either build or they don't.
     if (issueAgent === "reference" && issue.status !== "todo") {
@@ -395,12 +402,10 @@ export async function cmdRun(argv: string[]): Promise<number> {
   // A feature's satisfied dependencies are part of its contract. Seed their
   // issue bodies as background and their changed files as evidence so the
   // engineer does not rediscover the dependency's symbols and call sites.
-  // Only build issues get this; an idea's dependency chain is research, not
-  // an implementation contract.
+  // Bugs do not get this: a dependency being done is not proof the reported
+  // regression is fixed, and inlining it invited "the bug no longer exists".
   const dependencyRefs: string[] =
-    attachedIssue && (attachedIssue.kind === "features" || attachedIssue.kind === "bugs")
-      ? satisfiedDepends(l, attachedIssue).map((dep) => dep.rel)
-      : [];
+    attachedIssue?.kind === "features" ? satisfiedDepends(l, attachedIssue).map((dep) => dep.rel) : [];
   // Suggestions are context files. Small ones inline whole into the run's
   // file set (and become seeded symbol-map entries with outlines); everything
   // else stays on demand — one inspect call runs the same ranker and returns
@@ -492,12 +497,26 @@ export async function cmdRun(argv: string[]): Promise<number> {
   if (modeFlag !== undefined) {
     fail("--mode was removed; runs execute directly per their agent role");
   }
-  // An item-attached run defaults to the agent its issue kind needs; a bare
-  // run defaults to architect (the historical behavior).
-  const agentNameParsed = normalizedAgent ?? (attachedIssue?.kind === "ideas" ? "architect" : attachedIssue ? "engineer" : "architect");
+  // An item-attached run uses the agent its issue kind needs; a bare run
+  // defaults to architect (the historical behavior). `agentForIssue` is the
+  // single mapping the orchestrator already uses, so references never fall
+  // through to engineer.
+  const agentNameParsed = normalizedAgent ?? (attachedIssue ? agentForIssue(attachedIssue) : "architect");
 
   if (request.length === 0) {
     fail(`run needs a question, e.g. machine_code run "fix the parser panic"`);
+  }
+  // A bug report is evidence, not a hypothesis. Do not let a quick read turn
+  // into "the bug does not exist" and a completed run.
+  if (attachedIssue?.kind === "bugs") {
+    request =
+      `${request}\n\n## Bug contract\n\n` +
+      `The bug report is the task. Start from its reproduction, expected behavior, and actual behavior. ` +
+      `Treat the reported behavior as real until the code proves otherwise. ` +
+      `If you cannot reproduce it, do not call finish with outcome=completed and "the bug does not exist"; ` +
+      `report blocked with the exact commands, output, and code paths you checked. ` +
+      `A passing build or typecheck is not a fix. Change the reported behavior, not only a type/build error. ` +
+      `Dependencies in the context are background; a done dependency is not proof the bug is already fixed.`;
   }
 
   const availabilityState = loadAvailability(l.home);
@@ -1701,6 +1720,9 @@ export async function cmdResume(id: string | undefined, argv: string[]): Promise
   // Resolve gates upfront and pass them into the loop so resume runs them inline.
   const resumeItem = s.itemId ?? s.packetId;
   const resumeIssue = resumeItem ? findIssue(l2, resumeItem) : null;
+  if (resumeIssue && (resumeAgent === "question" || resumeAgent === "sudo")) {
+    fail(`${resumeAgent} runs are untracked and cannot attach an issue (${resumeIssue.slug}); start it without an item`);
+  }
   if (resumeIssue && (resumeIssue.status === "done" || resumeIssue.status === "researched")) {
     // The work already landed (and the branch was pruned) while this run
     // was paused. Resuming would redo it onto a gone branch.

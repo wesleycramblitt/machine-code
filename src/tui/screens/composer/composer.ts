@@ -481,7 +481,8 @@ export function renderComposer(props: ComposerProps): ComposerFrame {
       fixed: true,
       counted: false,
     }));
-  const externalItems: ContextPanelItem[] = getExternalMounts(repoRoot).mounts.map((mount) => ({
+  const externalScan = getExternalMounts(repoRoot);
+  const externalItems: ContextPanelItem[] = externalScan.mounts.map((mount) => ({
     text: `${mount.name} · ${mount.description ?? ""}`,
     chars: capFor(mount.source, Number.MAX_SAFE_INTEGER),
     exists: true,
@@ -489,6 +490,29 @@ export function renderComposer(props: ComposerProps): ComposerFrame {
     available: true,
     counted: false,
   }));
+  // Empty and invalid descriptor folders are the common "nothing shows up"
+  // case. Name the directory and each skipped file instead of rendering an
+  // empty section with no explanation.
+  if (externalItems.length === 0) {
+    externalItems.push({
+      text: `No mounts — add external/<name>.md with source: <absolute path>`,
+      chars: 0,
+      exists: false,
+      key: "external-empty",
+      available: false,
+      counted: false,
+    });
+  }
+  for (const [index, warning] of externalScan.warnings.entries()) {
+    externalItems.push({
+      text: `! ${warning}`,
+      chars: 0,
+      exists: false,
+      key: `external-warning:${index}`,
+      available: false,
+      counted: false,
+    });
+  }
   const sections = [
     { label: "Issues", tone: contextTone("issue"), sectionKey: "section:issues", items: issuesSectionItems },
     { label: "Docs", tone: contextTone("docs"), sectionKey: "section:docs", items: docItems },

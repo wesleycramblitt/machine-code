@@ -370,11 +370,18 @@ export async function runTui(): Promise<void> {
     const slug = itemSlug ?? seed?.item;
     const issue = slug ? findIssue(layout(repoRoot), slug) : undefined;
     const attached = issue ? slug : undefined;
-    // An issue is the work item: ideas start architect, references start
-    // reference, features/bugs start engineer. A seeded run names its own
-    // agent; blank runs keep the last.
-    const preferredAgent =
-      seed?.agent ?? (issue ? (issue.kind === "ideas" ? "architect" : issue.kind === "references" ? "reference" : "engineer") : previous.agent);
+    // An issue is the work item and always decides the agent (ideas→architect,
+    // references→reference, features/bugs→engineer). A seed agent must never
+    // override that: a question/sudo seed on a bug was how a feature run got
+    // issue-creation ability and answered that a bug did not exist.
+    const issueAgent = issue
+      ? issue.kind === "ideas"
+        ? "architect"
+        : issue.kind === "references"
+          ? "reference"
+          : "engineer"
+      : undefined;
+    const preferredAgent = issueAgent ?? seed?.agent ?? previous.agent;
     s.newrun = {
       ...defaultNewRun(),
       ...(preferredAgent ? { agent: preferredAgent } : {}),
