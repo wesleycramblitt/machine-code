@@ -512,10 +512,12 @@ scrolling.
 Readonly external mounts are declared in the repo-root **`external/`**
 directory. Each `.md`/`.txt` file is one mount; its file name is the mount
 name (`external/platform.md` is `platform`). The file carries `source:` (an
-absolute path) and optional `description:`. A file source mounts one file;
-a directory source becomes a readable folder mount when it contains a
-`.machine_code/` tree. The **External** composer subtab lists those mounts;
-press `space` to include one in the run.
+unquoted absolute path) and optional `description:`. The `---` delimiters some
+older descriptors use are optional; only the first `source:` and
+`description:` lines are read. A file source mounts one file; a directory
+source becomes a readable folder mount when it contains a `.machine_code/`
+tree. The **External** composer subtab lists those mounts; press `space` to
+include one in the run.
 
 ### Model availability
 

@@ -15,6 +15,10 @@ description: one line the agent can read
   repo `.env` file (see below). A descriptor whose variable is unset is
   skipped with a warning.
 - `description` is optional.
+- The `---` delimiters some older descriptors use are optional. The parser
+  reads the first `source:` and first `description:` lines; a `name:` line is
+  ignored. Keep `source:` unquoted so environment expansion sees the raw
+  value.
 - Register machine-specific paths in the repo-root `.env` file (loaded by
   `src/env.ts` from the working directory up to the filesystem root, plus the
   machine home `.env`, without overriding already-exported variables):
