@@ -9,8 +9,17 @@ description: one line the agent can read
 ```
 
 - `source` is required and must be an absolute path that exists when a run
-  starts.
+  starts. It may reference environment variables as `$NAME` or `${NAME}`
+  and a leading `~` for the home directory, e.g. `source: $WORKSTATION_REPOS/platform`
+  or `source: ${MONOREPO_ROOT}/libs/ui`. Variables come from the shell or the
+  repo `.env` file (see below). A descriptor whose variable is unset is
+  skipped with a warning.
 - `description` is optional.
+- Register machine-specific paths in the repo-root `.env` file (loaded by
+  `src/env.ts` from the working directory up to the filesystem root, plus the
+  machine home `.env`, without overriding already-exported variables):
+  `WORKSTATION_REPOS=/home/you/repos`. Keep `.env` uncommitted; each machine
+  defines its own values.
 - The file name must be alphanumerics or dashes. Do not add a `name:` line; the
   file name is the name.
 - A file source mounts one file. A folder source mounts the whole tree and is
@@ -19,4 +28,5 @@ description: one line the agent can read
   `.machine_code/issues/` tree, which an architect may author remotely.
 
 Mounts appear in the Composer's **External** tab. This directory is
-repo-specific and may be committed.
+repo-specific and may be committed. Copy `template.md.example` to
+`<name>.md` to declare a mount.
