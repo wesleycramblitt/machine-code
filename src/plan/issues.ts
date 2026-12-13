@@ -316,7 +316,7 @@ function stripQuotes(value: string): string {
 }
 
 /** An external dep address: `ext:<mount>/<slug>` naming a remote issue in a
- * mounted repo (see `.external/` descriptors). The mount is a repo mount with
+ * mounted repo (see `external/` descriptors). The mount is a repo mount with
  * a `.machine_code/` tree; the slug is that repo's (unrelated to this repo's).
  * The address must survive the parse/serialize round-trip verbatim. */
 const EXTERNAL_DEP_RE = /^ext:([A-Za-z0-9-]+)\/(.+)$/;

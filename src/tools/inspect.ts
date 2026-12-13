@@ -123,7 +123,7 @@ function isFileOnDisk(root: string, query: string): boolean {
  * one of the currently listed mount sources. Returns null for anything else:
  * a repo-relative path, an unknown marker, an absolute path outside the
  * allowlist, or a repo with no mounts. The allowlist is re-derived from
- * `.external/` descriptors on every call; nothing is cached here, so a mount
+ * `external/` descriptors on every call; nothing is cached here, so a mount
  * removed after launch stops resolving immediately.
  */
 /** Cache of folder-mount dir -> source (deny-by-default allowlist source). */
@@ -379,7 +379,7 @@ export function inspectTool(ctx: ToolContext): AgentTool<typeof InspectParams> {
         // External mounts are not in-repo files, so detect them separately:
         // an `external:<name>` marker or an absolute path that realpaths onto a
         // listed mount source is admitted here (deny-by-default, allowlist
-        // re-derived from .external/ descriptors on every call).
+        // re-derived from external/ descriptors on every call).
         const externalRead = !queryIsFile ? resolveExternalRead(ctx.root, queryRel) : null;
         // An absolute path outside the repo is only ever a valid read when it
         // is an admitted mount. Anything else — an unlisted absolute path, an

@@ -60,7 +60,7 @@ export interface ContextInclude {
   issues?: string[];
   /** Reference citations to add explicitly from the composer. */
   references?: string[];
-  /** Allowlisted external mount names to add (resolved via the env module's `.external/` descriptors). */
+  /** Allowlisted external mount names to add (resolved via the env module's `external/` descriptors). */
   externals?: string[];
 }
 
@@ -427,7 +427,7 @@ export async function assembleContext(input: AssembleInput): Promise<ContextBund
     // External mounts live outside the repo (other repos, /tmp, a remote
     // mount) and are NOT in the symbol map, so their bodies are inlined below
     // rather than reference-omitted like kind==="file". Descriptors come from
-    // `<repo>/.external/` and are resolved by name against the env module's
+    // `<repo>/external/` and are resolved by name against the env module's
     // allowlist. Malformed/nonexistent descriptors yield warnings, never
     // throws.
     const { mounts, warnings: scanWarnings } = getExternalMounts(layout.repoRoot);

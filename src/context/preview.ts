@@ -208,7 +208,7 @@ export function previewContext(
     if (!references.includes(citation)) references.push(citation);
   }
 
-  // External mounts come from the repo's `.external/` descriptors. Their
+  // External mounts come from the repo's `external/` descriptors. Their
   // files are absolute out-of-repo paths (allowlisted, read-only): mirror the
   // assembler by resolving each kept name and measuring the mounted source.
   const externals = options.externals ?? [];

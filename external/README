@@ -1,0 +1,22 @@
+# External mounts
+
+Each `.md` or `.txt` file in this directory declares one readonly mount for
+this repository:
+
+```text
+source: /absolute/path/to/file-or-folder
+name: short-slug
+description: one line the agent can read
+```
+
+- `source` must be an absolute path that exists when a run starts.
+- A file source mounts one file. A folder source mounts the whole tree and is
+  accepted only when the folder also contains a `.machine_code/` directory.
+- `name` is unique across this directory and is what the composer and
+  `issue:* mount:` arguments use.
+- These mounts are readonly. The one exception is a mounted git repo's own
+  `.machine_code/issues/` tree, which an architect may author remotely.
+
+Mounts appear in the Composer's **External** tab. This directory is
+repo-specific and may be committed. The old hidden `.external/` directory is
+still read as a deprecated fallback.

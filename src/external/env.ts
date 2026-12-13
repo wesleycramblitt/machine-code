@@ -1,7 +1,7 @@
 /**
  * machine_code — external mount descriptors.
  *
- * Repo-root directory `<repo>/.external/` (hidden like .git) holds descriptor
+ * Repo-root directory `<repo>/external/` holds descriptor
  * files that advertise cross-repo working sets to agents on runs. Each
  * descriptor is a small text file (`.md` or `.txt`) with a strict front-matter
  * block:
@@ -111,94 +111,112 @@ function parseLine(content: string, key: "source" | "name" | "description"): str
   return undefined;
 }
 
+/** Canonical repo-specific descriptor directory. */
+export const EXTERNAL_DIR = "external";
+/** Deprecated pre-rename descriptor directory, still read for compatibility. */
+export const LEGACY_EXTERNAL_DIR = ".external";
+
 /**
- * Scan `<repo>/.external/` and parse every descriptor file. Files are ordered
+ * Scan `<repo>/external/` and parse every descriptor file. Files are ordered
  * by name (deterministic); malformed descriptors are skipped with a warning,
- * never thrown. A nonexistent or non-directory `.external/` silently yields
+ * never thrown. A nonexistent or non-directory `external/` silently yields
  * no mounts.
+ *
+ * `.external/` is a deprecated fallback for repos created before the visible
+ * directory existed. It is scanned after `external/` and emits one warning.
  */
 export function getExternalMounts(repoRoot: string): ExternalScanResult {
   const mounts: ExternalMount[] = [];
   const warnings: string[] = [];
-  const dir = join(repoRoot, ".external");
-  let entries: string[];
-  try {
-    if (!existsSync(dir) || !statSync(dir).isDirectory()) return { mounts, warnings };
-    entries = readdirSync(dir);
-  } catch {
-    // Unreadable .external is not a run failure; there are simply no mounts.
-    return { mounts, warnings };
-  }
 
-  for (const file of entries.sort()) {
-    if (!/\.(md|txt)$/.test(file)) continue;
-    const path = join(dir, file);
-    const label = `.external/${file}`;
-    let content: string;
+  const scan = (dirName: string): void => {
+    const dir = join(repoRoot, dirName);
+    let entries: string[];
     try {
-      if (!statSync(path).isFile()) continue;
-      content = readFileSync(path, "utf8");
+      if (!existsSync(dir) || !statSync(dir).isDirectory()) return;
+      entries = readdirSync(dir);
     } catch {
-      warnings.push(`skipped external descriptor ${label}: unreadable`);
-      continue;
+      // An unreadable descriptor dir is not a run failure.
+      return;
     }
-    const source = parseLine(content, "source");
-    const name = parseLine(content, "name");
-    const description = parseLine(content, "description");
-    if (!source) {
-      warnings.push(`skipped external descriptor ${label}: missing source`);
-      continue;
-    }
-    if (!name || !NAME_RE.test(name)) {
-      warnings.push(`skipped external descriptor ${label}: missing or invalid name`);
-      continue;
-    }
-    if (mounts.some((m) => m.name === name)) {
-      warnings.push(`skipped external descriptor ${label}: duplicate name ${name}`);
-      continue;
-    }
-    // Resolve with realpath so the mounted target's canonical path is
-    // reported. It must be absolute and exist at run time; a file or a
-    // directory are both accepted.
-    if (!isAbsolute(source)) {
-      warnings.push(`skipped external descriptor ${label}: source is not absolute`);
-      continue;
-    }
-    let resolved: string;
-    let isDirectory: boolean;
-    try {
-      resolved = resolve(source);
-      if (!existsSync(resolved)) {
-        warnings.push(`skipped external descriptor ${label}: source does not exist`);
+
+    for (const file of entries.sort()) {
+      if (!/\.(md|txt)$/.test(file)) continue;
+      const path = join(dir, file);
+      const label = `${dirName}/${file}`;
+      let content: string;
+      try {
+        if (!statSync(path).isFile()) continue;
+        content = readFileSync(path, "utf8");
+      } catch {
+        warnings.push(`skipped external descriptor ${label}: unreadable`);
         continue;
       }
-      isDirectory = statSync(resolved).isDirectory();
-    } catch {
-      warnings.push(`skipped external descriptor ${label}: source is unreadable`);
-      continue;
+      const source = parseLine(content, "source");
+      const name = parseLine(content, "name");
+      const description = parseLine(content, "description");
+      if (!source) {
+        warnings.push(`skipped external descriptor ${label}: missing source`);
+        continue;
+      }
+      if (!name || !NAME_RE.test(name)) {
+        warnings.push(`skipped external descriptor ${label}: missing or invalid name`);
+        continue;
+      }
+      if (mounts.some((m) => m.name === name)) {
+        warnings.push(`skipped external descriptor ${label}: duplicate name ${name}`);
+        continue;
+      }
+      // Resolve with realpath so the mounted target's canonical path is
+      // reported. It must be absolute and exist at run time; a file or a
+      // directory are both accepted.
+      if (!isAbsolute(source)) {
+        warnings.push(`skipped external descriptor ${label}: source is not absolute`);
+        continue;
+      }
+      let resolved: string;
+      let isDirectory: boolean;
+      try {
+        resolved = resolve(source);
+        if (!existsSync(resolved)) {
+          warnings.push(`skipped external descriptor ${label}: source does not exist`);
+          continue;
+        }
+        isDirectory = statSync(resolved).isDirectory();
+      } catch {
+        warnings.push(`skipped external descriptor ${label}: source is unreadable`);
+        continue;
+      }
+      if (!isDirectory) {
+        mounts.push({ name, source: resolved, ...(description ? { description } : {}) });
+        continue;
+      }
+      // Directory source: a folder or git repo. Detect `.git` presence and
+      // record root + remote URL. These are metadata only: keep the mount only
+      // when a `.machine_code/` tree is present. No issue scanning or building.
+      if (!existsSync(join(resolved, ".machine_code"))) {
+        warnings.push(`skipped external descriptor ${label}: directory source has no .machine_code tree`);
+        continue;
+      }
+      const gitConfig = gitConfigPath(resolved);
+      const machineMount: ExternalMount = {
+        name,
+        source: resolved,
+        isFolder: true,
+        machineCodePresent: true,
+        ...(gitConfig ? { gitRoot: resolved, remoteUrl: readRemoteUrl(gitConfig) } : {}),
+        ...(description ? { description } : {}),
+      };
+      mounts.push(machineMount);
     }
-    if (!isDirectory) {
-      mounts.push({ name, source: resolved, ...(description ? { description } : {}) });
-      continue;
-    }
-    // Directory source: a folder or git repo. Detect `.git` presence and
-    // record root + remote URL. These are metadata only: keep the mount only
-    // when a `.machine_code/` tree is present. No issue scanning or building.
-    if (!existsSync(join(resolved, ".machine_code"))) {
-      warnings.push(`skipped external descriptor ${label}: directory source has no .machine_code tree`);
-      continue;
-    }
-    const gitConfig = gitConfigPath(resolved);
-    const machineMount: ExternalMount = {
-      name,
-      source: resolved,
-      isFolder: true,
-      machineCodePresent: true,
-      ...(gitConfig ? { gitRoot: resolved, remoteUrl: readRemoteUrl(gitConfig) } : {}),
-      ...(description ? { description } : {}),
-    };
-    mounts.push(machineMount);
-  }
+  };
 
+  scan(EXTERNAL_DIR);
+  if (existsSync(join(repoRoot, LEGACY_EXTERNAL_DIR))) {
+    warnings.push(
+      `${LEGACY_EXTERNAL_DIR}/ is deprecated; move external mount descriptors to ${EXTERNAL_DIR}/`,
+    );
+    scan(LEGACY_EXTERNAL_DIR);
+  }
   return { mounts, warnings };
 }

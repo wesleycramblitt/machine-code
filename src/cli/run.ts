@@ -360,7 +360,7 @@ export async function cmdRun(argv: string[]): Promise<number> {
         issues: strings(raw.issues),
       };
       explicitFileInclude = (contextInclude.files?.length ?? 0) > 0;
-      // External mounts must be allowlisted against the repo's `.external/`
+      // External mounts must be allowlisted against the repo's `external/`
       // descriptors: a stale composer selection (a mount since removed) is
       // skipped with a warning, never allowed to throw the run.
       const rawExternals = strings(raw.externals);
