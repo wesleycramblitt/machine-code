@@ -312,3 +312,29 @@ export function getExternalMounts(repoRoot: string): ExternalScanResult {
   scan(EXTERNAL_DIR);
   return { mounts, warnings };
 }
+
+/** A declared folder mount addressed as `external/<name>[/sub]`. */
+export interface MountPathRequest {
+  name: string;
+  source: string;
+  /** Path under the mount source; empty for the mount root. */
+  sub: string;
+  /** Display label, e.g. `external/geometry/docs`. */
+  label: string;
+}
+
+/**
+ * Map `external/<name>[/sub...]` onto a declared folder mount of `repoRoot`.
+ * Descriptor files (`external/<name>.md`) and prefixes that do not name a
+ * mount return null, so callers keep normal in-repo behavior. Traversal of
+ * `sub` is the caller's job (`resolveWithin`), not this parser's.
+ */
+export function parseMountPath(repoRoot: string, rel: string): MountPathRequest | null {
+  const match = /^external\/([A-Za-z0-9-]+)(?:\/([^]*))?$/.exec(rel.trim());
+  if (!match) return null;
+  const name = match[1]!;
+  const sub = (match[2] ?? "").replace(/^\/+|\/+$/g, "");
+  const mount = getExternalMounts(repoRoot).mounts.find((m) => m.name === name);
+  if (!mount || !mount.isFolder) return null;
+  return { name, source: mount.source, sub, label: sub ? `external/${name}/${sub}` : `external/${name}` };
+}

@@ -11,7 +11,7 @@ import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { runDataTool } from "./run-data.js";
 import { webFetchTool } from "./web-fetch.js";
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import { runProc } from "../proc.js";
 import {
   READ_CAP_BYTES,
@@ -49,6 +49,7 @@ import { askTool, type AskContext } from "./ask.js";
 import { skillTool, type SkillToolContext } from "./skill.js";
 import { contextTool } from "./context.js";
 import { inspectTool } from "./inspect.js";
+import { EXTERNAL_DIR, getExternalMounts, parseMountPath } from "../external/env.js";
 import { finishTool, FinishParams, type FinishContext } from "./finish.js";
 import { renderModuleGraph } from "../map/modules.js";
 import { languageForPath, serverForLanguage } from "../lsp/servers.js";
@@ -2227,28 +2228,103 @@ function globMatchers(pattern: string): RegExp[] {
   return expandGlobBraces(pattern).map((entry) => globToRegExp(entry));
 }
 
+/** True for the repo's descriptor directory, in the worktree or the main
+ * checkout. `glob {path:"external", pattern:"<mount>/**"}` is a natural way to
+ * ask for a mount and must not silently search only the descriptors. */
+function isExternalDir(scope: string, worktree: string, repoRoot: string): boolean {
+  return scope === join(worktree, EXTERNAL_DIR) || scope === join(repoRoot, EXTERNAL_DIR);
+}
+
+interface GlobScope {
+  scope: string;
+  pattern: string;
+  /** Repo-visible label for a file relative to `scope`. */
+  display: (file: string) => string;
+  mount: boolean;
+}
+
+function globScope(ctx: ToolContext, requestedPath: string, requestedPattern: string): GlobScope {
+  const repoRoot = ctx.repoRoot ?? ctx.root;
+  const pathMount = requestedPath ? parseMountPath(repoRoot, requestedPath) : null;
+  if (pathMount) {
+    return {
+      scope: resolveWithin(pathMount.source, pathMount.sub || "."),
+      pattern: requestedPattern,
+      display: (file) => `${pathMount.label}/${file}`,
+      mount: true,
+    };
+  }
+  // In a pattern the remainder after `external/<name>/` is the glob, not a
+  // subpath, so only the mount name is consumed. `external/<name>.md` does not
+  // match this form and stays an ordinary repo file.
+  const patternMatch = /^external\/([A-Za-z0-9-]+)(?:\/([^]*))?$/.exec(requestedPattern);
+  const patternMount = patternMatch
+    ? getExternalMounts(repoRoot).mounts.find((m) => m.name === patternMatch[1] && m.isFolder)
+    : undefined;
+  if (patternMount) {
+    const label = `external/${patternMount.name}`;
+    return {
+      scope: patternMount.source,
+      pattern: requestedPattern,
+      display: (file) => `${label}/${file}`,
+      mount: true,
+    };
+  }
+  const scope = requestedPath ? resolveWithin(ctx.root, requestedPath) : ctx.root;
+  if (isExternalDir(scope, ctx.root, repoRoot)) {
+    const first = /^([A-Za-z0-9-]+)\/(.+)$/.exec(requestedPattern);
+    const mount = first
+      ? getExternalMounts(repoRoot).mounts.find((m) => m.name === first[1] && m.isFolder)
+      : undefined;
+    if (first && mount) {
+      const label = `external/${first[1]}`;
+      return {
+        scope: mount.source,
+        pattern: `${label}/${first[2]}`,
+        display: (file) => `${label}/${file}`,
+        mount: true,
+      };
+    }
+  }
+  return {
+    scope,
+    pattern: requestedPattern,
+    display: (file) => toRelative(ctx.root, join(scope, file)),
+    mount: false,
+  };
+}
+
 export function globTool(ctx: ToolContext): AgentTool<typeof GlobParams> {
   return {
     name: "glob",
     label: "glob",
-    description: "List file paths matching a glob.",
+    description: "List file paths matching a glob. A declared readonly mount is searched as external/<mount>/<path>.",
     parameters: GlobParams,
     prepareArguments: (args) => cleanOptionalArgs(args) as Static<typeof GlobParams>,
     async execute(_id, params: Static<typeof GlobParams>) {
       try {
-        const scope = params.path ? resolveWithin(ctx.root, params.path) : ctx.root;
+        const { scope, pattern, display, mount } = globScope(
+          ctx,
+          params.path?.trim() ?? "",
+          params.pattern,
+        );
         let scopeIsFile = false;
         try {
           scopeIsFile = statSync(scope).isFile();
         } catch {
           return fail(`no such path: ${params.path ?? "."}`);
         }
-        const matchers = globMatchers(params.pattern);
+        const matchers = globMatchers(pattern);
         const limit = Math.max(1, Math.floor(params.limit ?? 200));
         if (scopeIsFile) {
-          const rel = toRelative(ctx.root, scope);
-          if (isSecretPath(rel)) return ok("no matches");
-          return ok(matchers.some((matcher) => matcher.test(rel) || matcher.test(basename(rel))) ? rel : "no matches");
+          const rel = mount ? display("") : toRelative(ctx.root, scope);
+          const shown = mount ? rel.replace(/\/$/, "") : rel;
+          if (!mount && isSecretPath(rel)) return ok("no matches");
+          return ok(
+            matchers.some((matcher) => matcher.test(shown) || matcher.test(basename(scope)))
+              ? shown
+              : "no matches",
+          );
         }
         const result = await runProc("rg", ["--files", ...excludeGlobs()], {
           cwd: scope,
@@ -2260,15 +2336,16 @@ export function globTool(ctx: ToolContext): AgentTool<typeof GlobParams> {
           if (result.code === 1) return ok("no matches");
           return fail(`rg exited ${result.code}: ${result.stderr.trim() || "(no stderr)"}`);
         }
-        const rootRelative = (file: string): string => toRelative(ctx.root, join(scope, file));
         const found = result.stdout
           .split("\n")
           .filter(Boolean)
           .filter((file) => {
-            const rooted = rootRelative(file);
-            return matchers.some((matcher) => matcher.test(file) || matcher.test(rooted));
+            const shown = display(file);
+            return matchers.some(
+              (matcher) => matcher.test(file) || matcher.test(shown) || matcher.test(basename(file)),
+            );
           })
-          .map(rootRelative);
+          .map(display);
         const unique = [...new Set(found)].sort().slice(0, limit);
         if (unique.length === 0) {
           return ok(`no files match "${params.pattern}"`);
@@ -2285,19 +2362,26 @@ export function grepTool(ctx: ToolContext): AgentTool<typeof GrepParams> {
   return {
     name: "grep",
     label: "grep",
-    description: "Search file contents by regex; returns path:line:text with context.",
+    description: "Search file contents by regex; returns path:line:text with context. A declared readonly mount is searched via path: external/<mount>/<path>.",
     parameters: GrepParams,
     prepareArguments: (args) => cleanOptionalArgs(args) as Static<typeof GrepParams>,
     async execute(_id, params: Static<typeof GrepParams>) {
       try {
-        const scope = params.path ? resolveWithin(ctx.root, params.path) : ctx.root;
+        const repoRoot = ctx.repoRoot ?? ctx.root;
+        const requestedPath = params.path?.trim() ?? "";
+        const pathMount = requestedPath ? parseMountPath(repoRoot, requestedPath) : null;
+        const scope = pathMount
+          ? resolveWithin(pathMount.source, pathMount.sub || ".")
+          : requestedPath
+            ? resolveWithin(ctx.root, requestedPath)
+            : ctx.root;
         let scopeIsFile = false;
         try {
           scopeIsFile = statSync(scope).isFile();
         } catch {
           return fail(`no such path: ${params.path ?? "."}`);
         }
-        if (scopeIsFile && isSecretPath(toRelative(ctx.root, scope))) return ok("no matches");
+        if (scopeIsFile && !pathMount && isSecretPath(toRelative(ctx.root, scope))) return ok("no matches");
         const limit = Math.max(1, Math.floor(params.limit ?? 100));
         const context = Math.max(0, Math.floor(params.context ?? 2));
         const args = [
@@ -2315,7 +2399,8 @@ export function grepTool(ctx: ToolContext): AgentTool<typeof GrepParams> {
           "--",
           params.pattern,
         ];
-        if (scope !== ctx.root) args.push(toRelative(ctx.root, scope));
+        if (pathMount) args.push(scope);
+        else if (scope !== ctx.root) args.push(toRelative(ctx.root, scope));
         const proc = await runProc("rg", args, { cwd: ctx.root, timeoutMs: 30_000 });
         if (proc.outcome === "spawn-error") return fail(`configuration gap: ${proc.spawnError}`);
         if (proc.outcome === "timeout") return fail("rg timed out after 30s (process group killed)");
@@ -2329,6 +2414,13 @@ export function grepTool(ctx: ToolContext): AgentTool<typeof GrepParams> {
           return fail(`rg exited ${proc.code}: ${proc.stderr.trim() || "(no stderr)"}`);
         }
         let raw = proc.stdout.trimEnd();
+        if (pathMount) {
+          // rg was handed the absolute mount path, so it prints absolute
+          // results; re-label them the way the mount is addressed.
+          raw = scopeIsFile
+            ? raw.split(scope).join(pathMount.label)
+            : raw.split(scope + sep).join(pathMount.label + "/");
+        }
         if (params.glob) {
           const matchers = globMatchers(params.glob);
           raw = raw

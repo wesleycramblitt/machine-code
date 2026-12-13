@@ -12,10 +12,10 @@
  */
 import { Type, type Static } from "typebox";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import { allowlistUnderMount, capText, isBinaryFile, numberLinesCapped, resolveWithin } from "./safety.js";
-import { getExternalMounts } from "../external/env.js";
+import { getExternalMounts, parseMountPath } from "../external/env.js";
 import { buildRepoMap, nestedDefinitionRange, rangeAround, symbolRange, type MapFile, type RepoMap } from "../map/deterministic.js";
 import { suggestTaskFilesFromMap, type SuggestedFile } from "../map/suggest.js";
 import type { ToolContext } from "./index.js";
@@ -136,7 +136,16 @@ function resolveExternalRead(root: string, rel: string): { abs: string; rel: str
   // per-file allowlist entry admitted only when it names an existing file under
   // the source and stays inside it. Anything else — an unknown marker, an
   // escaping subpath, a file absent from the mount — is refused.
-  const marker = /^external:([A-Za-z0-9-]+)(?:\/([^]*))?$/.exec(rel);
+  //
+  // The natural `external/<name>/<path>` spelling is accepted too, but only
+  // when it names a declared mount, so a descriptor file (`external/foo.md`)
+  // and an ordinary repo directory keep their normal read behavior.
+  let markerRel = rel;
+  if (!rel.startsWith("external:")) {
+    const slash = parseMountPath(root, rel);
+    if (slash) markerRel = `external:${slash.name}${slash.sub ? `/${slash.sub}` : ""}`;
+  }
+  const marker = /^external:([A-Za-z0-9-]+)(?:\/([^]*))?$/.exec(markerRel);
   if (marker) {
     // Regex guarantees the first capture group (the mount name) exists.
     const name = marker[1]!;
@@ -159,13 +168,16 @@ function resolveExternalRead(root: string, rel: string): { abs: string; rel: str
       return sub === undefined ? { abs: source, rel: source } : null;
     }
     if (sub === undefined) return { abs: source, rel: source };
-    // Folder mount: per-file allowlist. Collect the source's files and admit
-    // the requested subpath only when it resolves to one of them.
-    const allowed = new Set<string>();
-    collectFolderFiles(source, allowed);
+    // Folder mount: the whole tree is readable, so admit any existing file
+    // that stays under the source. Containment is a path check, not a walk of
+    // the tree: large mounts must not be indexed just to read one file.
     const joined = resolve(source, sub);
     if (joined !== source && !joined.startsWith(source + sep)) return null;
-    if (!allowed.has(joined)) return null;
+    try {
+      if (!statSync(joined).isFile()) return null;
+    } catch {
+      return null;
+    }
     return { abs: joined, rel: joined };
   }
   // Otherwise delegate: absolute paths and repo-relative reads go through the
@@ -173,21 +185,6 @@ function resolveExternalRead(root: string, rel: string): { abs: string; rel: str
   const admitted = allowlistUnderMount(root, rel);
   if (!admitted.ok) return null;
   return { abs: admitted.rel, rel };
-}
-
-/** Recurse a directory, collecting absolute paths of every regular file in it. */
-function collectFolderFiles(dir: string, out: Set<string>): void {
-  let entries: import("node:fs").Dirent[];
-  try {
-    entries = readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return; // unreadable subtree contributes nothing to the allowlist
-  }
-  for (const entry of entries) {
-    const full = join(dir, entry.name);
-    if (entry.isDirectory()) collectFolderFiles(full, out);
-    else if (entry.isFile()) out.add(full);
-  }
 }
 
 function fileSlice(
@@ -317,7 +314,8 @@ export function inspectTool(ctx: ToolContext): AgentTool<typeof InspectParams> {
       "Returns numbered, edit-ready excerpts with the match kind (symbol | path | keyword | content) named per file. " +
       "Keyword search falls back to file-content search when no symbol or path matches. " +
       "Use detail=outline for signatures, summary (default) for matched bodies, full for capped bodies; " +
-      "offset/limit/around/symbol page a file. This replaces read and search — do not page with offset unless paging.",
+      "offset/limit/around/symbol page a file. This replaces read and search — do not page with offset unless paging. " +
+      "A declared readonly mount is read as external/<mount>/<path>.",
     parameters: InspectParams,
     prepareArguments: (args) => legacyToQuery(cleanInspectArgs(args as Record<string, unknown>) as Params) as Static<typeof InspectParams>,
     async execute(_id, raw: Static<typeof InspectParams>) {
@@ -415,6 +413,11 @@ export function inspectTool(ctx: ToolContext): AgentTool<typeof InspectParams> {
             }
           }
           if (!existsSync(abs)) return fail(`file not found: ${rel}`);
+          try {
+            if (statSync(abs).isDirectory()) return fail(`folder, not a file: ${rel}`);
+          } catch {
+            return fail(`file not found: ${rel}`);
+          }
           if (isBinaryFile(abs)) return fail(`refusing to read binary file: ${rel}`);
           const source = readFileSync(abs, "utf8");
           const file = byPath.get(rel) ?? null;
