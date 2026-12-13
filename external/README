@@ -18,5 +18,4 @@ description: one line the agent can read
   `.machine_code/issues/` tree, which an architect may author remotely.
 
 Mounts appear in the Composer's **External** tab. This directory is
-repo-specific and may be committed. The old hidden `.external/` directory is
-still read as a deprecated fallback.
+repo-specific and may be committed.

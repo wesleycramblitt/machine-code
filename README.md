@@ -514,8 +514,7 @@ directory. Each `.md`/`.txt` descriptor carries `source:` (an absolute path),
 `name:` (a slug), and optional `description:`. A file source mounts one file;
 a directory source becomes a readable folder mount when it contains a
 `.machine_code/` tree. The **External** composer subtab lists those mounts;
-press `space` to include one in the run. The old hidden `.external/` directory
-is still read as a deprecated fallback and emits a warning.
+press `space` to include one in the run.
 
 ### Model availability
 

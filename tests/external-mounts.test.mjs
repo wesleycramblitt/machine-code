@@ -1,7 +1,6 @@
 /**
  * External mount descriptors live in the repo-root `external/` directory.
- * `.external/` is only a deprecated fallback for repos created before the
- * visible directory existed.
+ * The old hidden `.external/` directory is ignored.
  *
  * No network or provider calls. Run with: npm test
  */
@@ -36,7 +35,7 @@ describe("getExternalMounts", () => {
     }
   });
 
-  it("still reads .external/ but warns that it is deprecated", () => {
+  it("ignores the old hidden .external/ directory", () => {
     const root = mkdtempSync(join(tmpdir(), "mc-external-legacy-"));
     try {
       const source = join(root, "source.txt");
@@ -45,9 +44,8 @@ describe("getExternalMounts", () => {
       writeFileSync(join(root, ".external", "legacy.md"), descriptor("legacy", source), "utf8");
 
       const result = getExternalMounts(root);
-      assert.equal(result.mounts.length, 1);
-      assert.equal(result.mounts[0].name, "legacy");
-      assert.ok(result.warnings.some((warning) => /\.external\/ is deprecated/.test(warning)));
+      assert.deepEqual(result.mounts, []);
+      assert.deepEqual(result.warnings, []);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

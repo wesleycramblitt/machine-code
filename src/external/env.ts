@@ -113,17 +113,12 @@ function parseLine(content: string, key: "source" | "name" | "description"): str
 
 /** Canonical repo-specific descriptor directory. */
 export const EXTERNAL_DIR = "external";
-/** Deprecated pre-rename descriptor directory, still read for compatibility. */
-export const LEGACY_EXTERNAL_DIR = ".external";
 
 /**
  * Scan `<repo>/external/` and parse every descriptor file. Files are ordered
  * by name (deterministic); malformed descriptors are skipped with a warning,
  * never thrown. A nonexistent or non-directory `external/` silently yields
  * no mounts.
- *
- * `.external/` is a deprecated fallback for repos created before the visible
- * directory existed. It is scanned after `external/` and emits one warning.
  */
 export function getExternalMounts(repoRoot: string): ExternalScanResult {
   const mounts: ExternalMount[] = [];
@@ -212,11 +207,5 @@ export function getExternalMounts(repoRoot: string): ExternalScanResult {
   };
 
   scan(EXTERNAL_DIR);
-  if (existsSync(join(repoRoot, LEGACY_EXTERNAL_DIR))) {
-    warnings.push(
-      `${LEGACY_EXTERNAL_DIR}/ is deprecated; move external mount descriptors to ${EXTERNAL_DIR}/`,
-    );
-    scan(LEGACY_EXTERNAL_DIR);
-  }
   return { mounts, warnings };
 }
