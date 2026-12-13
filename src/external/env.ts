@@ -124,12 +124,6 @@ function parseLine(content: string, key: "source" | "name" | "description"): str
   return undefined;
 }
 
-/**
- * Expand a leading `~` to the home directory and `$NAME` / `${NAME}`
- * references from `process.env`. Returns a `{ missing }` result when a
- * referenced variable (or HOME for `~`) is unset, so the caller can skip the descriptor with a warning
- * instead of mounting the wrong path.
- */
 function cleanScalar(raw: string): string {
   let out = raw.trim();
   if (
@@ -152,39 +146,56 @@ const INVISIBLE_CHARS = /[\p{Cf}\p{Cc}\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/gu;
 /** Slash characters that render as `/` but are not U+002F. */
 const SLASH_LOOKALIKES = /[\uFF0F\u2215\u2044\u29F8]/g;
 
+function homeDir(): string | undefined {
+  const env = process.env.HOME ?? process.env.USERPROFILE;
+  if (env) return env;
+  try {
+    return homedir();
+  } catch {
+    return undefined;
+  }
+}
+
+const VAR_REF = /\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))/g;
+
+/**
+ * Expand a leading `~` and `$NAME` / `${NAME}` references. Expansion is
+ * iterative because the two forms feed each other: a variable value can hold
+ * a `~` (shell exports and `.env` values are not tilde-expanded when they are
+ * assigned) and a variable value can hold another `$NAME`. Returns a
+ * `{ missing }` result when a referenced variable (or HOME for `~`) is unset,
+ * so the caller can skip the descriptor instead of mounting the wrong path.
+ */
 function expandSource(raw: string): { expanded: string } | { missing: string } {
   let out = cleanScalar(raw);
-  out = out.replace(INVISIBLE_CHARS, "");
-  out = out.replace(SLASH_LOOKALIKES, "/");
-  // Home shorthand. `~` is not the only tilde a keyboard or a document can
-  // produce: macOS Option-N yields U+02DC, and U+223C/U+2053/U+FF5E/U+301C all
-  // render like `~`. Rather than enumerate them, treat any single leading
-  // character that cannot begin a path or a variable, followed by an optional
-  // space and a slash, as the home shorthand.
-  out = out.replace(/^([^\p{L}\p{N}._/$\\])[\s]*\//u, "~/");
-  if (out === "~" || out.startsWith("~/")) {
-    let home = process.env.HOME ?? process.env.USERPROFILE;
-    if (!home) {
-      try {
-        home = homedir();
-      } catch {
-        home = undefined;
+  for (let pass = 0; pass < 8; pass += 1) {
+    const before = out;
+    out = out.replace(INVISIBLE_CHARS, "");
+    out = out.replace(SLASH_LOOKALIKES, "/");
+    // Home shorthand. `~` is not the only tilde a keyboard or a document can
+    // produce: macOS Option-N yields U+02DC, and U+223C/U+2053/U+FF5E/U+301C
+    // all render like `~`. Rather than enumerate them, treat any single
+    // leading character that cannot begin a path or a variable, followed by
+    // an optional space and a slash, as the home shorthand.
+    out = out.replace(/^([^\p{L}\p{N}._/$\\])[\s]*\//u, "~/");
+    if (out === "~" || out.startsWith("~/")) {
+      const home = homeDir();
+      if (!home) return { missing: "HOME" };
+      out = home + out.slice(1);
+    }
+    let missing: string | undefined;
+    out = out.replace(VAR_REF, (match, braced, plain) => {
+      const name = (braced ?? plain) as string;
+      const value = process.env[name];
+      if (value === undefined) {
+        missing = name;
+        return match;
       }
-    }
-    if (!home) return { missing: "HOME" };
-    out = home + out.slice(1);
+      return value;
+    });
+    if (missing) return { missing };
+    if (out === before) break;
   }
-  let missing: string | undefined;
-  out = out.replace(/\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))/g, (match, braced, plain) => {
-    const name = (braced ?? plain) as string;
-    const value = process.env[name];
-    if (value === undefined) {
-      missing = name;
-      return match;
-    }
-    return value;
-  });
-  if (missing) return { missing };
   return { expanded: out };
 }
 

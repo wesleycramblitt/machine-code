@@ -215,6 +215,41 @@ describe("getExternalMounts", () => {
     }
   });
 
+  it("expands a tilde that arrives through an environment variable", () => {
+    const home = process.env.HOME;
+    assert.ok(home);
+    const stamp = Date.now();
+    const name = `mc-env-tilde-${stamp}`;
+    const target = join(home, name);
+    const root = mkdtempSync(join(tmpdir(), "mc-external-env-tilde-"));
+    const shellVar = `MC_SHELL_TILDE_${stamp}`;
+    const fileVar = `MC_FILE_TILDE_${stamp}`;
+    const nestedVar = `MC_NESTED_TILDE_${stamp}`;
+    try {
+      mkdirSync(target, { recursive: true });
+      mkdirSync(join(root, "external"));
+      // A shell export does not expand the tilde: `export X=~/dir` keeps the
+      // literal `~`. The same is true of a value read from `.env`.
+      process.env[shellVar] = `~/${name}`;
+      process.env[nestedVar] = `$${shellVar}`;
+      writeFileSync(join(root, ".env"), `${fileVar}=~/${name}\n`, "utf8");
+      writeFileSync(join(root, "external", "shell.md"), `source: $${shellVar}\n`, "utf8");
+      writeFileSync(join(root, "external", "envfile.md"), `source: \${${fileVar}}\n`, "utf8");
+      writeFileSync(join(root, "external", "nested.md"), `source: $${nestedVar}\n`, "utf8");
+
+      const result = getExternalMounts(root);
+      assert.deepEqual(result.warnings, []);
+      assert.equal(result.mounts.length, 3);
+      for (const mount of result.mounts) assert.equal(mount.source, target, mount.name);
+    } finally {
+      delete process.env[shellVar];
+      delete process.env[fileVar];
+      delete process.env[nestedVar];
+      rmSync(root, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true });
+    }
+  });
+
   it("names the non-ASCII codepoint that broke a source", () => {
     const root = mkdtempSync(join(tmpdir(), "mc-external-codepoint-"));
     try {
