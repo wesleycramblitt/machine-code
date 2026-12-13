@@ -6,7 +6,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -28,6 +28,35 @@ describe("inspect legacy target", () => {
       assert.match(text, /reference:find/);
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("inspect external mounts", () => {
+  it("reads descriptors from the main checkout, not the run worktree", async () => {
+    const main = mkdtempSync(join(tmpdir(), "mc-external-main-"));
+    const worktree = mkdtempSync(join(tmpdir(), "mc-external-worktree-"));
+    try {
+      mkdirSync(join(main, "external"));
+      const source = join(main, "mounted-file.txt");
+      writeFileSync(source, "mounted body\n", "utf8");
+      writeFileSync(
+        join(main, "external", "mount.md"),
+        `source: ${source}\ndescription: test\n`,
+        "utf8",
+      );
+
+      const tool = inspectTool({ root: worktree, repoRoot: main, commands: new Map() });
+      const out = await tool.execute(
+        "t1",
+        { query: "external:mount" },
+        new AbortController().signal,
+      );
+      assert.ok(!out.isError);
+      assert.match(out.content.map((part) => part.text ?? "").join("\n"), /mounted body/);
+    } finally {
+      rmSync(main, { recursive: true, force: true });
+      rmSync(worktree, { recursive: true, force: true });
     }
   });
 });

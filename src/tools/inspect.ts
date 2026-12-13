@@ -126,7 +126,8 @@ function isFileOnDisk(root: string, query: string): boolean {
  * `external/` descriptors on every call; nothing is cached here, so a mount
  * removed after launch stops resolving immediately.
  */
-/** Cache of folder-mount dir -> source (deny-by-default allowlist source). */
+/** Cache of (repo root + mount name) -> source. The root is part of the key:
+ * the same mount name in two repos must never resolve to the other's path. */
 const externalSourceCache = new Map<string, string>();
 
 function resolveExternalRead(root: string, rel: string): { abs: string; rel: string } | null {
@@ -140,11 +141,12 @@ function resolveExternalRead(root: string, rel: string): { abs: string; rel: str
     // Regex guarantees the first capture group (the mount name) exists.
     const name = marker[1]!;
     const sub = marker[2];
-    let source = externalSourceCache.get(name);
+    const cacheKey = `${root}\0${name}`;
+    let source = externalSourceCache.get(cacheKey);
     if (source === undefined) {
       source = getExternalMounts(root).mounts.find((m) => m.name === name)?.source;
       if (source === undefined) return null; // unknown marker
-      externalSourceCache.set(name, source); // dir -> source cached here
+      externalSourceCache.set(cacheKey, source);
     }
     let isDir = false;
     try {
@@ -380,7 +382,12 @@ export function inspectTool(ctx: ToolContext): AgentTool<typeof InspectParams> {
         // an `external:<name>` marker or an absolute path that realpaths onto a
         // listed mount source is admitted here (deny-by-default, allowlist
         // re-derived from external/ descriptors on every call).
-        const externalRead = !queryIsFile ? resolveExternalRead(ctx.root, queryRel) : null;
+        // External descriptors are repo configuration and may be uncommitted
+        // in the main checkout. The run worktree only has committed/tracked
+        // files, so resolve mounts from `repoRoot`, not the worktree root.
+        const externalRead = !queryIsFile
+          ? resolveExternalRead(ctx.repoRoot ?? ctx.root, queryRel)
+          : null;
         // An absolute path outside the repo is only ever a valid read when it
         // is an admitted mount. Anything else — an unlisted absolute path, an
         // unknown external marker — is an escape and is refused with the same
