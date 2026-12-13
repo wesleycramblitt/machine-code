@@ -147,6 +147,12 @@ function cleanScalar(raw: string): string {
 
 function expandSource(raw: string): { expanded: string } | { missing: string } {
   let out = cleanScalar(raw);
+  // Paths copied from docs/terminals sometimes carry invisible characters or
+  // a fullwidth tilde. Normalize the common lookalikes before deciding the
+  // source is relative.
+  out = out.replace(/[\u200B-\u200D\u2060\uFEFF]/g, "");
+  out = out.replace(/^[\uFF5E\u301C]/, "~");
+  out = out.replace(/^~[\s]*\//, "~/");
   if (out === "~" || out.startsWith("~/")) {
     let home = process.env.HOME ?? process.env.USERPROFILE;
     if (!home) {

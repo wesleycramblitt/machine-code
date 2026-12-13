@@ -172,6 +172,29 @@ describe("getExternalMounts", () => {
     }
   });
 
+  it("expands fullwidth, spaced, and zero-width tilde sources", () => {
+    const home = process.env.HOME;
+    assert.ok(home);
+    const name = `mc-tilde-lookalike-${Date.now()}`;
+    const target = join(home, name);
+    const root = mkdtempSync(join(tmpdir(), "mc-external-lookalike-"));
+    try {
+      mkdirSync(target, { recursive: true });
+      mkdirSync(join(root, "external"));
+      writeFileSync(join(root, "external", "fullwidth.md"), `source: ～/${name}\n`, "utf8");
+      writeFileSync(join(root, "external", "spaced.md"), `source: ~ /${name}\n`, "utf8");
+      writeFileSync(join(root, "external", "zwsp.md"), `source: \u200B~/${name}\n`, "utf8");
+
+      const result = getExternalMounts(root);
+      assert.deepEqual(result.warnings, []);
+      assert.equal(result.mounts.length, 3);
+      for (const mount of result.mounts) assert.equal(mount.source, target);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true });
+    }
+  });
+
   it("accepts a folder mount with a .machine_code tree", () => {
     const root = mkdtempSync(join(tmpdir(), "mc-external-folder-"));
     try {
