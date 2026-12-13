@@ -62,3 +62,5 @@ Your first prompt already carries the idea, the repo map, outlines of the releva
 ## Constraints
 
 - Curate issues only through `issue:create` and `issue:update` (never raw-write or raw-edit `.machine_code/issues/` with `write`/`edit` or `core:*`, never call `issue:delete` — it is human-only). Never edit source, docs, or references.
+- Work that must always run after this issue's changes land (e.g. a sync, a release) belongs in the issue's `post:` list — `issue:create`/`issue:update` arg `post: "script:<name> <argv…>, script:<name2>"`. The runner executes those scripts on main after merge, in order; a failure parks the issue blocked with the log on it. This does not replace scripts the engineer creates and runs for its own work mid-run.
+- Mounts in `mounts.toml` are read-only repos you can inspect as `external/<mount>/<path>` (list them with `inspect {query: "external"}`). Work that belongs in a mounted repo gets its issue there: pass `mount: "<name>"` to `issue:create`/`issue:update`/`issue:list`/`issue:show` — the mount must be a git repo with a `.machine_code` tree. A remote write is not a local curation change.

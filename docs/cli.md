@@ -217,11 +217,16 @@ module index over it in `src/map/modules.ts`. The CLI handler is
 
 ## Running scripts
 
-`scripts/` is the command surface for the build: an executable top-level
+`scripts/` is the runnable command surface: an executable top-level
 script named `build.sh` becomes the `script:build` command, `test.sh` →
 `script:test`, and any custom name becomes `script:<name>`. The script's first
 comment line is its description. There is no manifest — the executable file is
-the configuration (see `src/commands/scripts.ts`).
+the configuration (see `src/commands/scripts.ts`). Scripts resolve from the
+HEAD repo root (the worktree copy never executes) and mutating roles
+(engineer, sudo) may run them with an argv vector. Acceptance gates are
+separate: they are the repo-root Makefile targets (`make:build`,
+`make:test`), which legacy `script:build`/`script:test` acceptance names
+normalize to, and only the runner runs them.
 
 ```bash
 scripts/build.sh        # npm run build (tsc + chmod dist/cli.js)

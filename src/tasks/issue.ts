@@ -12,6 +12,9 @@ import { overlapFootprints } from "../plan/overlap.js";
 import { findIssue, listIssues, moveIssue, writeIssue, type Issue, type IssueKind, type IssueStatus, parseKind, legalStatus, ISSUE_KINDS, statusesForKind, isExternalDep, parseExternalDep } from "../plan/issues.js";
 import { runItemId } from "../plan/lifecycle.js";
 import { runMainBuild } from "../commands/build.js";
+import { allCommands } from "../commands/registry.js";
+import { parsePostEntry, resolvePostScripts, runGates, type GateResult } from "../verify.js";
+import type { ProcessSupervisor } from "../processes/supervisor.js";
 import { syncWorktreeWithMain } from "./sync.js";
 import { slugify } from "../plan/slug.js";
 import type { TaskPacket } from "../packet.js";
@@ -39,10 +42,78 @@ export function issueToTaskPacket(issue: Issue): TaskPacket {
     context: [],
     constraints: issue.tags.map((tag) => `tag: ${tag}`),
     acceptance: issue.verify.map((command) => ({ command })),
+    ...((issue.post ?? []).length > 0
+      ? {
+          // Tolerant parse: a malformed stored entry must not break gate
+          // resolution or listings — resolvePostScripts rejects it at
+          // post-run time with the failure recorded on the issue.
+          post: (issue.post ?? []).map((entry) => {
+            try {
+              const { command, argv } = parsePostEntry(entry);
+              return argv.length > 0 ? { command, args: { argv } } : { command };
+            } catch {
+              return { command: entry.trim() };
+            }
+          }),
+        }
+      : {}),
     verification: issue.verification,
     ...(issue.keywords.length > 0 ? { keywords: [...issue.keywords] } : {}),
     ...(issue.references.length > 0 ? { references: [...issue.references] } : {}),
   };
+}
+
+export interface PostScriptOutcome {
+  ran: boolean;
+  passed: boolean;
+  results: GateResult[];
+}
+
+/**
+ * Run an issue's declared post-merge scripts (`post:`) at the main
+ * checkout root, in declaration order, stopping at the first failure.
+ * Runner-owned like gates, and the HEAD script versions execute
+ * (never a worktree copy). Callers invoke this only after the branch
+ * has merged;
+ * a failure there cannot unmerge, so callers record it on the issue and
+ * park it blocked (retryable via regates/approve, which re-run this).
+ */
+export async function runIssuePostScripts(
+  layout: Layout,
+  issue: Issue,
+  opts?: {
+    processes?: ProcessSupervisor;
+    onEvent?: (type: string, data: Record<string, unknown>) => void;
+  },
+): Promise<PostScriptOutcome> {
+  let specs;
+  try {
+    specs = resolvePostScripts(issueToTaskPacket(issue));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      ran: true,
+      passed: false,
+      results: [{ command: "(post)", args: {}, passed: false, output: message, durationMs: 0 }],
+    };
+  }
+  if (specs.length === 0) return { ran: false, passed: true, results: [] };
+  const root = await mainRoot(layout);
+  const outcome = await runGates(specs, {
+    root,
+    repoRoot: layout.repoRoot,
+    commands: allCommands(layout, { scriptsRoot: root }),
+    ...(opts?.processes ? { processes: opts.processes } : {}),
+  });
+  for (const result of outcome.results) {
+    opts?.onEvent?.("post_script", {
+      command: result.command,
+      passed: result.passed,
+      durationMs: result.durationMs,
+      issue: issue.slug,
+    });
+  }
+  return { ran: true, passed: outcome.passed, results: outcome.results };
 }
 
 export interface ResetResult {
@@ -305,6 +376,18 @@ export async function approveIssue(layout: Layout, slug: string): Promise<void> 
   const head = await git(root, ["rev-parse", "HEAD"]);
   const { updateIssueMeta } = await import("../plan/issues.js");
   if (head.code === 0 && head.stdout.trim()) updateIssueMeta(layout, slug, { commit: head.stdout.trim() });
+  // Post-merge scripts run after the merge + build + push, before the
+  // issue closes. A failure throws with the issue left in
+  // needs-human-review: retrying approve skips the (already merged)
+  // merge and re-runs build + push + post scripts.
+  const post = await runIssuePostScripts(layout, issue);
+  if (post.ran && !post.passed) {
+    const failed = post.results.find((r) => !r.passed);
+    throw new Error(
+      `merge landed but post-merge script ${failed?.command ?? ""} failed: ${failed?.output.trim() ?? ""}; ` +
+      `fix it and re-run approve to retry`,
+    );
+  }
   moveIssue(layout, slug, "done");
   // The branch served its purpose: drop the worktree, the local branch, and
   // the remote backup. Best-effort — the merge is published, so a leftover

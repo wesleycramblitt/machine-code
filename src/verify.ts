@@ -79,6 +79,49 @@ export function resolveGates(
   }));
 }
 
+/**
+ * Parse one `post:` entry: `script:<name> [argv…]` (whitespace-split;
+ * argv tokens carry no commas or quotes — entries are comma-separated
+ * in the issue header). Throws on anything that is not a script name.
+ */
+export function parsePostEntry(entry: string): { command: string; argv: string[] } {
+  const tokens = entry.trim().split(/\s+/).filter(Boolean);
+  const [command = "", ...argv] = tokens;
+  if (!/^script:[a-z0-9][a-z0-9._-]*$/i.test(command)) {
+    throw new Error(
+      `bad post script ${JSON.stringify(entry.trim())}: entries must be script:<name> [argv…]`,
+    );
+  }
+  return { command, argv };
+}
+
+/**
+ * Resolve an issue's post-merge scripts. Runner-owned like gates, but
+ * they run after the merge (see runIssuePostScripts) and consist solely
+ * of repo scripts: work that must always run after this issue's changes
+ * land (a sync, a release, …), declared per issue. This complements —
+ * never replaces — scripts the engineer creates and runs as part of its
+ * own work mid-run. Ideas and references never merge implementation
+ * work, so they never run post scripts. Sequential by construction
+ * (stopOnFailure): a later entry must not run after an earlier failure.
+ */
+export function resolvePostScripts(packet: TaskPacket): GateSpec[] {
+  if (packet.kind === "ideas" || packet.kind === "references") return [];
+  return (packet.post ?? []).map((entry) => {
+    if (!/^script:[a-z0-9][a-z0-9._-]*$/i.test(entry.command)) {
+      throw new Error(
+        `bad post script ${JSON.stringify(entry.command)}: entries must be script:<name> [argv…]`,
+      );
+    }
+    return {
+      command: entry.command,
+      args: entry.args ?? {},
+      required: true,
+      stopOnFailure: true,
+    };
+  });
+}
+
 /** Full failure log for the repair pass. Exit code is the contract. */
 export function gateFailureText(results: readonly GateResult[]): string {
   return results

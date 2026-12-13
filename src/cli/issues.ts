@@ -15,7 +15,7 @@ import { ProcessSupervisor } from "../processes/supervisor.js";
 import { shutdownAll } from "../lsp/index.js";
 import { runLoop, type RunLoopResult } from "../loop.js";
 import { resolveAgent } from "../agents/config.js";
-import { resolveGates, withSyncGate } from "../verify.js";
+import { gateFailureText, resolveGates, withSyncGate } from "../verify.js";
 import { allCommands } from "../commands/registry.js";
 import { slugify } from "../plan/slug.js";
 import {
@@ -34,7 +34,7 @@ import {
   type Issue,
   type IssueStatus,
 } from "../plan/issues.js";
-import { approveIssue, deleteIssue, issueToTaskPacket, resetIssueBranch, unmetDepends, unknownDepends, activeFileConflicts } from "../tasks/issue.js";
+import { approveIssue, deleteIssue, issueToTaskPacket, resetIssueBranch, runIssuePostScripts, unmetDepends, unknownDepends, activeFileConflicts } from "../tasks/issue.js";
 import { abortMergeIfInProgress, ensureCommitted, mergeBranchIntoMain } from "../tasks/merge.js";
 import { runItemId } from "../plan/lifecycle.js";
 import { fail, parseFlags, loadRuntime, EXIT } from "./common.js";
@@ -362,8 +362,8 @@ export async function runIssueBuild(
   }
 
   // Resolve the engineer agent and gates, then run the loop directly.
-  const modelCommands = allCommands(l);
-  const gateCommands = allCommands(l, { scriptsRoot: l.repoRoot });
+  const modelCommands = allCommands(l, { scriptsRoot: l.repoRoot });
+  const gateCommands = modelCommands;
   const gates = withSyncGate(resolveGates(packet, gateCommands), recorder.current.baseBranch);
   const resolved = resolveAgent(l, "engineer", {
     machineOverrides: runtime.machine.agents.engineer,
@@ -453,7 +453,25 @@ export async function runIssueBuild(
             recorder.event("branch_merged", { branch, mergeCommit: merged.mergeCommit });
             const { updateIssueMeta } = await import("../plan/issues.js");
             if (merged.mergeCommit) updateIssueMeta(l, slug, { commit: merged.mergeCommit });
-            moveIssue(l, slug, "done");
+            // Post-merge scripts on main, runner-owned (see cli/run.ts).
+            const post = await runIssuePostScripts(l, issue, {
+              processes: mergeProcesses,
+              onEvent: (type, data) => recorder.event(type, data),
+            });
+            if (post.ran) {
+              recorder.event("post_scripts", {
+                passed: post.passed,
+                results: post.results.map((r) => ({ command: r.command, passed: r.passed, durationMs: r.durationMs })),
+              });
+            }
+            if (!post.passed) {
+              const msg = `post-merge script failed:\n${gateFailureText(post.results)}`;
+              appendIssueGateFailure(issue.path, msg, gateFailureAttempts(issue.body) + 1);
+              moveIssue(l, slug, "blocked");
+              result = { ...result, status: "blocked", error: msg };
+            } else {
+              moveIssue(l, slug, "done");
+            }
           } else {
             moveIssue(l, slug, "blocked");
             result = {

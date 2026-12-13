@@ -238,6 +238,10 @@ export interface Issue {
   acceptance: string[];
   /** Legacy alias for acceptance. */
   verify: string[];
+  /** Post-merge scripts (`script:<name> [argv…]` entries): work that
+   * must always run after this issue's changes land on main, executed
+   * runner-owned in declaration order. Empty unless declared. */
+  post: string[];
   title: string;
 }
 
@@ -305,7 +309,7 @@ export function safeIssuePath(layout: Layout, rel: string): string | null {
 
 /** Metadata keys allowed in the condensed `key: value` header. Anything else
  * (e.g. `Fix: the parser`) is body text, so a bare prompt never misparses. */
-const META_KEYS = new Set(["id", "branch", "commit", "priority", "review", "tags", "keywords", "references", "depends", "files", "acceptance", "verify", "verification"]);
+const META_KEYS = new Set(["id", "branch", "commit", "priority", "review", "tags", "keywords", "references", "depends", "files", "acceptance", "verify", "verification", "post"]);
 
 function stripQuotes(value: string): string {
   if (value.length >= 2) {
@@ -412,6 +416,40 @@ function toAcceptance(front: Record<string, unknown>): string[] {
   return [];
 }
 
+/** Post-merge script entries, verbatim (command + argv tokens). Unlike
+ * acceptance entries these are not gate names: no normalization beyond
+ * whitespace, so argv survives the round-trip. */
+function toPost(front: Record<string, unknown>): string[] {
+  const raw =
+    typeof front.post === "string"
+      ? front.post.split(",")
+      : Array.isArray(front.post)
+        ? front.post.filter((entry): entry is string => typeof entry === "string")
+        : [];
+  return raw
+    .map((entry) => entry.trim().split(/\s+/).filter(Boolean).join(" "))
+    .filter((entry) => entry.length > 0 && !/^(undefined|null)$/i.test(entry));
+}
+
+/** Post-merge entries that are illegal for a kind. Empty means fine:
+ * features/bugs may declare `script:<name> [argv…]` entries; ideas and
+ * references never merge implementation work, so a post list on them is
+ * always wrong. */
+export function postScriptErrors(kind: IssueKind, post: readonly string[]): string[] {
+  if (post.length === 0) return [];
+  if (kind === "ideas" || kind === "references") {
+    return [
+      `post scripts run after a merge; a ${kind} issue never merges implementation work — move them to its features/bugs`,
+    ];
+  }
+  return post
+    .filter((entry) => !/^script:[a-z0-9][a-z0-9._-]*$/i.test(entry.trim().split(/\s+/)[0] ?? ""))
+    .map(
+      (entry) =>
+        `${entry} is not a post script — entries must be script:<name> [argv…] (Makefile gates belong in acceptance:)`,
+    );
+}
+
 /** Drop a legacy `## Todo` section from a body so the prompt stays clean. */
 function stripTodoSection(body: string): string {
   const lines = body.split("\n");
@@ -467,7 +505,7 @@ function serializeIssueFile(front: Record<string, unknown>, body: string): strin
     lines.push(`review: ${front.review}`);
   }
   if (front.verification === "verified") lines.push("verification: verified");
-  for (const key of ["depends", "files", "tags", "acceptance"] as const) {
+  for (const key of ["depends", "files", "tags", "acceptance", "post"] as const) {
     const value = list(front[key]);
     if (value) lines.push(`${key}: ${value}`);
   }
@@ -595,6 +633,7 @@ export function readIssueUnder(root: string, kind: IssueKind, status: IssueStatu
     verification: front.verification === "verified" ? "verified" : "direct",
     verify: toAcceptance(front),
     acceptance: toAcceptance(front),
+    post: toPost(front),
     title: titleOf(slug, body),
   };
 }
@@ -666,6 +705,8 @@ export interface NewIssueInput {
   verification?: "direct" | "verified";
   acceptance?: string[];
   verify?: string[];
+  /** Post-merge script entries (`script:<name> [argv…]`). */
+  post?: string[];
   keywords?: string[];
   /** Exact central-store citations linked into any run created from this issue. */
   references?: string[];
@@ -804,6 +845,11 @@ export function writeIssueAt(
   );
   const badGates = gateErrors(input.kind, requested);
   if (badGates.length > 0) throw new Error(badGates[0]!);
+  const post = (input.post ?? [])
+    .map((entry) => entry.trim().split(/\s+/).filter(Boolean).join(" "))
+    .filter(Boolean);
+  const badPost = postScriptErrors(input.kind, post);
+  if (badPost.length > 0) throw new Error(badPost[0]!);
   let acceptance =
     requested.length > 0
       ? requested
@@ -827,6 +873,7 @@ export function writeIssueAt(
     ...(input.keywords && input.keywords.length > 0 ? { keywords: input.keywords } : {}),
     ...(input.references && input.references.length > 0 ? { references: input.references } : {}),
     ...(acceptance.length > 0 ? { acceptance } : {}),
+    ...(post.length > 0 ? { post } : {}),
     ...(verification === "verified" ? { verification } : {}),
     ...(input.review && input.review !== "none" ? { review: input.review } : {}),
   };
@@ -909,6 +956,7 @@ interface ContentsPatch {
   depends?: string[];
   files?: string[];
   acceptance?: string[];
+  post?: string[];
   keywords?: string[];
   verification?: "direct" | "verified";
   review?: ReviewMode;
@@ -956,6 +1004,15 @@ function updateIssueContentsUnder(root: string, slug: string, patch: ContentsPat
     if (kept.length > 0) front.acceptance = kept;
     else delete front.acceptance;
     delete front.verify;
+  }
+  if (patch.post !== undefined) {
+    const next = patch.post
+      .map((entry) => entry.trim().split(/\s+/).filter(Boolean).join(" "))
+      .filter(Boolean);
+    const badPost = postScriptErrors(issue.kind, next);
+    if (badPost.length > 0) throw new Error(badPost[0]!);
+    if (next.length > 0) front.post = next;
+    else delete front.post;
   }
   if (patch.keywords !== undefined) {
     if (patch.keywords.length > 0) front.keywords = patch.keywords;

@@ -20,6 +20,11 @@ export interface TaskPacket {
   context: string[];
   constraints: string[];
   acceptance: PacketAcceptance[];
+  /** Runner-owned repo scripts executed after the branch merges to main
+   * (per-issue `post:` list): work that must always run once this issue
+   * lands. Distinct from acceptance gates, and from scripts the
+   * engineer runs as part of its own work. */
+  post?: PacketAcceptance[];
   /** direct: code only; verified: code + tests. */
   verification?: "direct" | "verified";
   /** Human-provided search phrases from the issue's `keywords:` header. */

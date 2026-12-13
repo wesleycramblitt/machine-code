@@ -4,7 +4,7 @@
 
 ## Core properties
 
-1. An unbounded Shell tool (`exec:run`) runs any script or command you name, in the system shell from the repo root.
+1. An unbounded Shell tool (`exec:run`) runs any script or command you name, in the system shell from the repo root. Repo scripts (`script:<name>`) are also yours — same command, unbounded in time, and backgroundable (`background: true`, then `process:wait`/`process:logs`/`process:kill`) for one-off operational runs that outlast a turn.
 2. Full directory access. `allowed_paths` is empty, so every read and write tool can reach any folder.
 3. Untracked run: there is no issue and no git worktree. The repo root is your working directory.
 

@@ -14,6 +14,7 @@ import { issueCommands } from "./issues.js";
 import { referenceCommands } from "./reference.js";
 import { issueCurationVerifyCommand } from "./issue-curation.js";
 import { referenceVerifyCommand } from "./reference-verify.js";
+import { processCommands } from "./processes.js";
 import { runCommands } from "./runs.js";
 import { scriptCommands } from "./scripts.js";
 import { vcsConflictsCommand, vcsMergeAbortCommand, vcsResolveCommand } from "./vcs.js";
@@ -28,7 +29,12 @@ export interface CommandSpec {
   /** JSON-schema-ish description of accepted args, shown by `describe`. */
   schema: Record<string, { type: string; required?: boolean; description?: string }>;
   readonly: boolean;
+  /** Wall-clock bound for foreground runs; 0 means no timeout. */
   timeoutMs: number;
+  /** When true, `background: true` starts the command detached via the
+   * process supervisor and returns a process id immediately (repo
+   * scripts; poll with process:list/logs/wait). */
+  backgroundable?: boolean;
   /** Optional in-process handler; when set, runs instead of spawning `binary`. */
   handler?: (args: Record<string, unknown>, ctx: CommandContext) => Promise<CommandRunResult>;
 }
@@ -460,11 +466,13 @@ export async function runCommand(
   }
   if (spec.handler) {
     // Handlers run in-process (no spawned timeout like the binary path),
-    // so enforce the spec timeout here. A timed-out handler keeps running
-    // in the background; every current handler is retry-safe (git ops and
-    // reads), so a retry after this error is coherent.
+    // so enforce the spec timeout here when one is set (0 = unbounded).
+    // A timed-out handler keeps running in the background; every current
+    // handler is retry-safe (git ops and reads), so a retry after this
+    // error is coherent.
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
+      if (!spec.timeoutMs) return await spec.handler(args, ctx);
       const timeout = new Promise<CommandRunResult>((resolve) => {
         timer = setTimeout(
           () => resolve({ text: `${name} timed out after ${spec.timeoutMs}ms`, isError: true }),
@@ -489,6 +497,41 @@ export async function runCommand(
     timeoutMs: spec.timeoutMs,
     env: { GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" },
   };
+  // Background execution (backgroundable specs — repo scripts): start
+  // detached through the supervisor and return immediately with the
+  // process id. The caller polls process:list/logs and blocks with
+  // process:wait; nothing is killed at a wall-clock bound.
+  if (args.background !== undefined) {
+    if (typeof args.background !== "boolean") {
+      return { text: `bad arguments for ${name}: background must be a boolean`, isError: true };
+    }
+    if (args.background) {
+      if (!spec.backgroundable) {
+        return { text: `${name} does not support background execution`, isError: true };
+      }
+      if (!ctx.processes) {
+        return {
+          text: `${name} background execution is unavailable in this context (no process supervisor)`,
+          isError: true,
+        };
+      }
+      const started = await ctx.processes.start(spec.binary, argv, {
+        cwd: ctx.root,
+        env: procOptions.env,
+        origin: "command",
+        name: spec.name,
+        ...(toolCallId ? { toolCallId } : {}),
+      });
+      return {
+        text:
+          `started ${spec.name} as process ${started.processId} (status ${started.record.status}). ` +
+          `Poll with process:list, read output with process:logs {id:"${started.processId}"}, ` +
+          `and block until it finishes with process:wait {id:"${started.processId}"}. ` +
+          `argv: ${JSON.stringify(argv)}`,
+        isError: false,
+      };
+    }
+  }
   const result = ctx.processes
     ? (
         await ctx.processes.run(spec.binary, argv, {
@@ -518,8 +561,10 @@ export async function runCommand(
 /** Every command a process can dispatch: core tools, issue/reference/run
  * commands, and — when `options.scriptsRoot` is set — project scripts.
  * `scriptsRoot` must be the repository HEAD root, never a run worktree:
- * worktree scripts are agent-editable and must never enter a command map.
- * Maps handed to the model omit `scriptsRoot` entirely. */
+ * worktree scripts are agent-editable and must never enter a command map
+ * or execute this run. Model maps include the HEAD scripts (mutating
+ * roles may run them; see the dispatch gate in `src/tools/index.ts`);
+ * acceptance gates are the separate Makefile `make:*` commands. */
 export function allCommands(
   layout: Layout,
   options: { scriptsRoot?: string } = {},
@@ -528,6 +573,7 @@ export function allCommands(
   for (const spec of issueCommands(layout.repoRoot)) out.set(spec.name, spec);
   for (const [k, v] of referenceCommands(layout)) out.set(k, v);
   for (const [k, v] of runCommands(layout)) out.set(k, v);
+  for (const spec of processCommands()) out.set(spec.name, spec);
   if (options.scriptsRoot) {
     for (const [k, v] of scriptCommands(options.scriptsRoot)) out.set(k, v);
   }

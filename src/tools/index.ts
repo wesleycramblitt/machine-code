@@ -2000,11 +2000,6 @@ export function commandTool(ctx: ToolContext): AgentTool<typeof CommandParams> {
         if (params.action === "describe") {
           return ok(describeCommand(params.name, ctx.commands));
         }
-        // Repo scripts (script:build, script:test, …) run in gates after
-        // finish — never by the model. Builds print nothing on success, so
-        // a model that can run them re-runs passing builds for reassurance
-        // and burns turns in a build loop. Gates call runCommand directly
-        // and are unaffected by this refusal.
         // The unbounded Shell command is sudo-only: it can touch any path
         // and run any process. Every mutating role holds code:write, so the
         // generic mutation gate cannot separate sudo from engineer. Gate the
@@ -2012,12 +2007,26 @@ export function commandTool(ctx: ToolContext): AgentTool<typeof CommandParams> {
         if (params.name === "exec:run" && !(ctx.capabilities ?? []).includes("sudo:exec")) {
           return fail(`exec:run requires the sudo:exec capability; only the sudo agent may run shell commands`);
         }
-        if (params.name.startsWith("script:") && params.action === "run") {
+        // Acceptance gates are the Makefile targets (make:build, make:test,
+        // …), runner-owned and run after finish — never by the model.
+        // Builds print nothing on success, so a model that can run them
+        // re-runs passing builds for reassurance and burns turns in a build
+        // loop; worse, a mid-run gate pass proves nothing the runner did
+        // not execute itself. Gates call runCommand directly and are
+        // unaffected by this refusal.
+        if (params.name.startsWith("make:") && params.action === "run") {
           return fail(
-            `${params.name} runs in gates after finish; models cannot run repo scripts. ` +
+            `${params.name} runs in gates after finish; models cannot run Makefile gates. ` +
             `Finish the change and the gates run it — gate output comes back to you if it fails.`,
           );
         }
+        // Repo scripts (script:<name>) are a different surface from gates:
+        // runnable operational commands pinned to the HEAD repo root (the
+        // worktree copy never executes; see src/commands/scripts.ts).
+        // Mutating roles may run them — an engineer regenerating assets or
+        // syncing a mirror is doing the issue's work, not proving a gate.
+        // The code:write check below enforces this; the generic read-only
+        // mutation gate would also refuse, with a less accurate message.
         // issue-curation:verify is a gate, not a model tool. Letting the model
         // run it mid-run teaches verify-avoidance (observed: one early failure
         // with "nothing changed yet", then never run again). Gates call
@@ -2069,10 +2078,28 @@ export function commandTool(ctx: ToolContext): AgentTool<typeof CommandParams> {
         if (params.name === "issue:delete" && !(issueWrite && codeWrite)) {
           return fail(`issue:delete is human-only; no role may call it in normal work`);
         }
+        // Repo-root scripts are the operational surface, not gates (see the
+        // make:* refusal above). Only code:write holders (engineer, sudo)
+        // may run them; read-only roles get this specific refusal instead
+        // of the generic mutation gate below.
+        if (params.name.startsWith("script:") && params.action === "run" && !codeWrite) {
+          return fail(
+            `${params.name} requires code:write; only the engineer and sudo roles may run repo scripts`,
+          );
+        }
         if (issueCurate && !issueWrite) {
           const kind = typeof params.args?.kind === "string" ? params.args.kind.toLowerCase() : "";
           const ideaOnlyCreate =
             params.name === "issue:create" && ideaWrite && (kind === "ideas" || kind === "idea");
+          // Issue creation is architect-only (`issue:write`) — local or in
+          // a mounted repo (mount:). There is deliberately no mount
+          // exemption for mutating roles: an engineer that finds work
+          // belonging to another repo does it (or enables it) with a
+          // repo script it creates or runs, so the run's work is the
+          // diff/output it produced here, not an issue filed elsewhere.
+          // The architect path validates the mount (git repo with a
+          // .machine_code tree) in the handler and never records a remote
+          // write as a local curation change.
           if (!ideaOnlyCreate) {
             return fail(
               `${params.name} requires issue:write; architect role may call it, engineer role must not` +

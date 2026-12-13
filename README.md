@@ -437,7 +437,7 @@ Two different contracts live here:
   constraints. `review: agent` asks an independent agent to judge that
   definition; `review: human` leaves the merge decision to a person.
 
-Acceptance commands name runner scripts (`script:build`, `script:test`, or a custom `script:<name>` from `scripts/`). They are argv vectors, never shell strings.
+Acceptance commands name gates: the Makefile targets (`make:build`, `make:test`), spelled `script:build`/`script:test` in stored issues. They are argv vectors, never shell strings.
 
 ### Scripts, gates, and verification modes
 
@@ -451,10 +451,32 @@ scripts/lint.sh   -> script:lint
 ```
 
 Top-level executable files become commands; the filename is the command and
-the first comment is the description. `script:build` and `script:test` are
-conventional, not hardcoded: if the file exists, the command exists. A missing
-build or test script means no such gate. Build/test/run scripts are
-runner/user-owned; the model never runs them.
+the first comment is the description. Scripts are discovered from the HEAD
+repo root and the HEAD version executes — a script the agent edits in its
+worktree takes effect next run, after merge. Mutating roles (engineer,
+sudo) may run scripts themselves with an argv vector
+(`command {action: "run", name: "script:<name>", args: {argv: ["…"]}}`);
+read-only roles may not. From the engineer's side scripts are a speed
+surface — streamlined builds and code/asset generation in one call —
+and engineers are encouraged to create a reusable script when a process
+is likely to repeat (the worktree version takes effect next run, after
+merge). Scripts have no wall-clock timeout: foreground
+runs block until exit, and `background: true` starts a script detached,
+returning a process id to manage with the `process:list`,
+`process:logs`, `process:wait`, and `process:kill` commands — the same
+shape other coding agents use for long builds and generations. Scripts
+are not gates: acceptance gates are the repo-root Makefile targets
+(`make:build`, `make:test`, …), which stored `script:build`/`script:test`
+acceptance names normalize to. The runner executes gates after `finish`;
+models cannot run `make:*` mid-run.
+
+An issue may also declare `post:` scripts — comma-separated
+`script:<name> [argv…]` entries the runner executes on the main checkout
+after that issue's branch merges, in order, stopping at the first
+failure (which parks the issue blocked with the failure recorded;
+`regates`/re-approve retries them). Post scripts are work that must
+always run after this issue's changes land — they complement, and never
+replace, scripts the engineer creates and runs for its own work.
 
 An issue carries `verification: direct|verified`:
 

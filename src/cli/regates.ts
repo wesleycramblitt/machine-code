@@ -18,8 +18,9 @@ import { allCommands } from "../commands/registry.js";
 import { RunRecorder } from "../state/runs.js";
 import { reconcileRun } from "../state/runs.js";
 import { appendIssueGateFailure, findIssue, gateFailureAttempts, moveIssue, updateIssueMeta } from "../plan/issues.js";
-import { issueToTaskPacket } from "../tasks/issue.js";
-import { gateFailureText, resolveGates, runGates, withSyncGate } from "../verify.js";
+import { issueToTaskPacket, runIssuePostScripts } from "../tasks/issue.js";
+import { ProcessSupervisor } from "../processes/supervisor.js";
+import { gateFailureText, resolveGates, resolvePostScripts, runGates, withSyncGate } from "../verify.js";
 import { ensureCommitted, mergeBranchIntoMain } from "../tasks/merge.js";
 import { pushFeatureBranch } from "../tasks/sync.js";
 import { recreateWorktreeFromBranch, branchExists } from "../worktree.js";
@@ -60,9 +61,13 @@ export async function cmdRegates(id: string | undefined, argv: string[]): Promis
       : summary.branch
         ? `worktree missing; would rebuild from branch ${summary.branch}`
         : "worktree missing and no branch to rebuild it from";
+    const postScripts = issue ? resolvePostScripts(issueToTaskPacket(issue)) : [];
     process.stdout.write(
       `run ${id} (${summary.status}) in ${target}\n` +
-        gates.map((gate) => `  ${gate.command}${gate.args && Object.keys(gate.args).length > 0 ? ` ${JSON.stringify(gate.args)}` : ""}\n`).join(""),
+        gates.map((gate) => `  ${gate.command}${gate.args && Object.keys(gate.args).length > 0 ? ` ${JSON.stringify(gate.args)}` : ""}\n`).join("") +
+        (postScripts.length > 0
+          ? `post-merge:\n${postScripts.map((s) => `  ${s.command}${s.args && Object.keys(s.args).length > 0 ? ` ${JSON.stringify(s.args)}` : ""}\n`).join("")}`
+          : ""),
     );
     return 0;
   }
@@ -148,6 +153,34 @@ export async function cmdRegates(id: string | undefined, argv: string[]): Promis
   }
 
   recorder.event("branch_merged", { branch, mergeCommit: merged.mergeCommit, regates: true });
+  // Post-merge scripts re-run here too: a post failure is one of the
+  // reasons a run re-gates, and the merge above is already landed.
+  if (issue && (issue.kind === "features" || issue.kind === "bugs")) {
+    const postProcesses = new ProcessSupervisor({
+      runId: recorder.id,
+      runDir: recorder.dir,
+      onEvent: (type, data) => recorder.event(type, data),
+    });
+    const post = await runIssuePostScripts(l, issue, {
+      processes: postProcesses,
+      onEvent: (type, data) => recorder.event(type, data),
+    });
+    if (post.ran) {
+      recorder.event("post_scripts", {
+        passed: post.passed,
+        regates: true,
+        results: post.results.map((r) => ({ command: r.command, passed: r.passed, durationMs: r.durationMs })),
+      });
+    }
+    if (!post.passed) {
+      const msg = `post-merge script failed:\n${gateFailureText(post.results)}`;
+      appendIssueGateFailure(issue.path, msg, gateFailureAttempts(issue.body) + 1);
+      moveIssue(l, issue.slug, "blocked");
+      recorder.finalize("blocked", msg);
+      printRunOutcome({ status: "blocked", finalText: msg }, recorder);
+      return EXIT.blocked;
+    }
+  }
   if (issue) {
     if (merged.mergeCommit) updateIssueMeta(l, issue.slug, { commit: merged.mergeCommit });
     if (issue.kind === "features" || issue.kind === "bugs") moveIssue(l, issue.slug, "done");

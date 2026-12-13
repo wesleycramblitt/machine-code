@@ -30,7 +30,7 @@ import { ENGINEER_WORK_STATUSES, appendIssueGateFailure, ensureIssueVerification
 import { agentForIssue } from "../plan/lifecycle.js";
 import { suggestHints, suggestionText, withKeywordTerms } from "../map/suggest.js";
 import { defaultSkillsFor, skillMetas } from "../context/references.js";
-import { issueToTaskPacket, unmetDepends, unknownDepends, satisfiedDepends, activeFileConflicts } from "../tasks/issue.js";
+import { issueToTaskPacket, runIssuePostScripts, unmetDepends, unknownDepends, satisfiedDepends, activeFileConflicts } from "../tasks/issue.js";
 import { abortMergeIfInProgress, ensureCommitted, mergeBranchIntoMain } from "../tasks/merge.js";
 import { slugify } from "../plan/slug.js";
 import { runProc } from "../proc.js";
@@ -1167,9 +1167,11 @@ export async function cmdRun(argv: string[]): Promise<number> {
       home: l.home,
       availability: loadAvailability(l.home),
       recorder,
-      // Model map: core + issues + reference only. Project scripts stay
-      // out — the model never runs them; gates get their own map below.
-      commands: allCommands(l),
+      // Model map: core + issues + reference + HEAD repo-root scripts.
+      // Scripts are runnable operational commands for mutating roles
+      // (dispatch in src/tools/index.ts gates on code:write); acceptance
+      // gates are the Makefile make:* commands and resolve separately.
+      commands: allCommands(l, { scriptsRoot: l.repoRoot }),
       requireProvider,
       requireModel,
       // The --tier flag must reach the loop's own picks, not just the
@@ -1220,9 +1222,11 @@ export async function cmdRun(argv: string[]): Promise<number> {
       home: l.home,
       availability: loadAvailability(l.home),
       recorder,
-      // Model map: core + issues + reference only. Project scripts stay
-      // out — the model never runs them; gates get their own map below.
-      commands: allCommands(l),
+      // Model map: core + issues + reference + HEAD repo-root scripts.
+      // Scripts are runnable operational commands for mutating roles
+      // (dispatch in src/tools/index.ts gates on code:write); acceptance
+      // gates are the Makefile make:* commands and resolve separately.
+      commands: allCommands(l, { scriptsRoot: l.repoRoot }),
       requireProvider,
       requireModel,
       // The --tier flag must reach the loop's own picks, not just the
@@ -1338,6 +1342,29 @@ export async function cmdRun(argv: string[]): Promise<number> {
               recorder.event("branch_merged", { branch, mergeCommit: merged.mergeCommit });
               const { updateIssueMeta } = await import("../plan/issues.js");
               if (merged.mergeCommit) updateIssueMeta(l, issue.slug, { commit: merged.mergeCommit });
+              // Post-merge scripts (`post:`) run runner-owned on main after
+              // the merge — work that must always run once this lands. A
+              // failure cannot unmerge, so
+              // the issue parks blocked with the log recorded (regates
+              // re-runs them); it must not close as done.
+              const post = issue.kind === "ideas"
+                ? { ran: false, passed: true, results: [] }
+                : await runIssuePostScripts(l, issue, {
+                    processes: mergeProcesses,
+                    onEvent: (type, data) => recorder.event(type, data),
+                  });
+              if (post.ran) {
+                recorder.event("post_scripts", {
+                  passed: post.passed,
+                  results: post.results.map((r) => ({ command: r.command, passed: r.passed, durationMs: r.durationMs })),
+                });
+              }
+              if (!post.passed) {
+                const msg = `post-merge script failed:\n${gateFailureText(post.results)}`;
+                appendIssueGateFailure(issue.path, msg, gateFailureAttempts(issue.body) + 1);
+                moveIssue(l, issue.slug, "blocked");
+                result = { ...result, status: "blocked", error: msg };
+              }
               // The idea is researched only once its branch lands on main.
               // Marking it earlier would leave it researched when a merge
               // failure blocks the run without main having the changes.
@@ -1345,7 +1372,7 @@ export async function cmdRun(argv: string[]): Promise<number> {
                 moveIssue(l, issue.slug, "researched");
                 recorder.event("idea_researched", { slug: issue.slug });
               }
-              if (issue.kind !== "ideas") {
+              if (issue.kind !== "ideas" && post.passed) {
                 moveIssue(l, issue.slug, "done");
               }
             } else {
@@ -1615,10 +1642,10 @@ export async function cmdResume(id: string | undefined, argv: string[]): Promise
   }
 
   const gateCommands = allCommands(l2, { scriptsRoot: l2.repoRoot });
-  // Separate maps: gates resolve script:*; the agent never sees them.
-  // Scripts execute only from the HEAD repo root — never the run worktree,
-  // which the agent edits freely (see src/commands/scripts.ts).
-  const commands = allCommands(l2);
+  // Model map includes HEAD repo-root scripts (runnable operational
+  // commands for mutating roles; the worktree copy never executes — see
+  // src/commands/scripts.ts). Gates resolve make:* on their own map.
+  const commands = allCommands(l2, { scriptsRoot: l2.repoRoot });
   const recorder = RunRecorder.reopen(l2, s);
   if (recorderPatchWorktree) {
     recorder.patchSummary(recorderPatchWorktree);
@@ -1871,11 +1898,30 @@ export async function cmdResume(id: string | undefined, argv: string[]): Promise
                 recorder.event("branch_merged", { branch, mergeCommit: merged.mergeCommit });
                 const { updateIssueMeta } = await import("../plan/issues.js");
                 if (merged.mergeCommit) updateIssueMeta(l2, resumeIssue.slug, { commit: merged.mergeCommit });
+                // Post-merge scripts, as on the direct path above.
+                const post = resumeIssue.kind === "ideas"
+                  ? { ran: false, passed: true, results: [] }
+                  : await runIssuePostScripts(l2, resumeIssue, {
+                      processes: mergeProcesses,
+                      onEvent: (type, data) => recorder.event(type, data),
+                    });
+                if (post.ran) {
+                  recorder.event("post_scripts", {
+                    passed: post.passed,
+                    results: post.results.map((r) => ({ command: r.command, passed: r.passed, durationMs: r.durationMs })),
+                  });
+                }
+                if (!post.passed) {
+                  const msg = `post-merge script failed:\n${gateFailureText(post.results)}`;
+                  appendIssueGateFailure(resumeIssue.path, msg, gateFailureAttempts(resumeIssue.body) + 1);
+                  moveIssue(l2, resumeIssue.slug, "blocked");
+                  result = { ...result, status: "blocked", error: msg };
+                }
                 if (resumeIssue.kind === "ideas") {
                   moveIssue(l2, resumeIssue.slug, "researched");
                   recorder.event("idea_researched", { slug: resumeIssue.slug });
                 }
-                if (resumeIssue.kind !== "ideas") {
+                if (resumeIssue.kind !== "ideas" && post.passed) {
                   moveIssue(l2, resumeIssue.slug, "done");
                 }
               } else {

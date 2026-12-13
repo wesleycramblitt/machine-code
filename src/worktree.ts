@@ -16,6 +16,7 @@
  * no provider secrets.
  */
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -291,8 +292,30 @@ async function ensureNodeModules(path: string): Promise<void> {
   }
 }
 
+/**
+ * Copy the main checkout's `.env` into the worktree when one exists there.
+ * `.env` is machine-local and gitignored, so a fresh worktree never has
+ * one — but repo scripts and Makefile targets that source `$ROOT/.env`
+ * (sync targets, voice generation, …) fail or resolve wrong paths without
+ * it. A copy, not a symlink: the run's `.env` is its own snapshot, and an
+ * agent edit inside the worktree must never rewrite the main checkout's.
+ * A tracked `.env` already checked out in the worktree wins untouched.
+ */
+async function ensureEnvFile(path: string): Promise<void> {
+  try {
+    const main = await mainWorktreeRoot(path);
+    if (main === path) return;
+    const src = join(main, ".env");
+    const dst = join(path, ".env");
+    if (existsSync(src) && !existsSync(dst)) copyFileSync(src, dst);
+  } catch {
+    // Env sharing is a convenience; the run still has its source tree.
+  }
+}
+
 export async function refreshReusedWorktree(path: string, baseBranch = "main"): Promise<RefreshResult> {
   await ensureNodeModules(path);
+  await ensureEnvFile(path);
   try {
     // Pull the remote copy of this feature branch first: another machine
     // (or an interrupted run) may have pushed commits local doesn't have.
@@ -510,6 +533,7 @@ async function createWorktreeBody(req: WorktreeRequest): Promise<WorktreeSpec> {
   }
 
   const { linked, skipped } = await linkDependencies(mainRoot, path, await dependencyLinks(layout));
+  await ensureEnvFile(path);
 
   const materialized: string[] = [];
 

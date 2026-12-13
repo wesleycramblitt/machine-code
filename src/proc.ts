@@ -88,19 +88,26 @@ export function runProc(binary: string, args: string[], options: ProcOptions): P
       }
       resolvePromise(result);
     };
-    const timer = setTimeout(() => {
-      try {
-        if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
-      } catch {
-        // already gone
-      }
-      settle({
-        code: null,
-        stdout: Buffer.concat(chunks).toString("utf8"),
-        stderr: Buffer.concat(errChunks).toString("utf8"),
-        outcome: "timeout",
-      });
-    }, options.timeoutMs);
+    // timeoutMs 0 (or non-finite) means: no timeout. Long-running work
+    // (repo generation scripts) must not be killed at an arbitrary
+    // wall-clock bound; callers that need a bound pass a finite value,
+    // and background processes are managed via the supervisor instead.
+    const timer =
+      options.timeoutMs && Number.isFinite(options.timeoutMs)
+        ? setTimeout(() => {
+            try {
+              if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+            } catch {
+              // already gone
+            }
+            settle({
+              code: null,
+              stdout: Buffer.concat(chunks).toString("utf8"),
+              stderr: Buffer.concat(errChunks).toString("utf8"),
+              outcome: "timeout",
+            });
+          }, options.timeoutMs)
+        : undefined;
 
     child.stdout.on("data", (chunk: Buffer) => {
       try {
