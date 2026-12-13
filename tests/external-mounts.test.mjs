@@ -172,26 +172,67 @@ describe("getExternalMounts", () => {
     }
   });
 
-  it("expands fullwidth, spaced, and zero-width tilde sources", () => {
+  it("expands every tilde and slash lookalike to the home directory", () => {
     const home = process.env.HOME;
     assert.ok(home);
     const name = `mc-tilde-lookalike-${Date.now()}`;
     const target = join(home, name);
     const root = mkdtempSync(join(tmpdir(), "mc-external-lookalike-"));
+    // Each entry is a raw `source:` value whose prefix is not ASCII `~/` but
+    // must still resolve to the same home path. The invisible ones are the
+    // interesting case: they look identical in a warning.
+    const variants = {
+      ascii: `~/${name}`,
+      spaced: `~ /${name}`,
+      fullwidthTilde: `\uFF5E/${name}`,
+      waveDash: `\u301C/${name}`,
+      smallTilde: `\u02DC/${name}`,
+      tildeOperator: `\u223C/${name}`,
+      swungDash: `\u2053/${name}`,
+      zeroWidth: `\u200B~/${name}`,
+      bom: `\uFEFF~/${name}`,
+      rlm: `\u200F~/${name}`,
+      lrm: `\u200E~/${name}`,
+      bidiIsolate: `\u2066~/${name}`,
+      fullwidthSlash: `~\uFF0F${name}`,
+      divisionSlash: `~\u2215${name}`,
+      fractionSlash: `~\u2044${name}`,
+    };
     try {
       mkdirSync(target, { recursive: true });
       mkdirSync(join(root, "external"));
-      writeFileSync(join(root, "external", "fullwidth.md"), `source: ～/${name}\n`, "utf8");
-      writeFileSync(join(root, "external", "spaced.md"), `source: ~ /${name}\n`, "utf8");
-      writeFileSync(join(root, "external", "zwsp.md"), `source: \u200B~/${name}\n`, "utf8");
+      for (const [slug, source] of Object.entries(variants)) {
+        writeFileSync(join(root, "external", `${slug}.md`), `source: ${source}\n`, "utf8");
+      }
 
       const result = getExternalMounts(root);
       assert.deepEqual(result.warnings, []);
-      assert.equal(result.mounts.length, 3);
-      for (const mount of result.mounts) assert.equal(mount.source, target);
+      assert.equal(result.mounts.length, Object.keys(variants).length);
+      for (const mount of result.mounts) assert.equal(mount.source, target, mount.name);
     } finally {
       rmSync(root, { recursive: true, force: true });
       rmSync(target, { recursive: true, force: true });
+    }
+  });
+
+  it("names the non-ASCII codepoint that broke a source", () => {
+    const root = mkdtempSync(join(tmpdir(), "mc-external-codepoint-"));
+    try {
+      mkdirSync(join(root, "external"));
+      writeFileSync(
+        join(root, "external", "odd.md"),
+        `source: relative/\u02DC/path\n`,
+        "utf8",
+      );
+
+      const result = getExternalMounts(root);
+      assert.equal(result.mounts.length, 0);
+      assert.ok(
+        result.warnings.some((warning) => /source not absolute .*U\+02DC/.test(warning)),
+        result.warnings.join("\n"),
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 

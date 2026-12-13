@@ -145,14 +145,23 @@ function cleanScalar(raw: string): string {
   return out;
 }
 
+/** Invisible characters that survive copy/paste and break prefix tests:
+ * format controls (BOM, zero-width, bidi marks/isolates), controls, and
+ * variation selectors. */
+const INVISIBLE_CHARS = /[\p{Cf}\p{Cc}\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/gu;
+/** Slash characters that render as `/` but are not U+002F. */
+const SLASH_LOOKALIKES = /[\uFF0F\u2215\u2044\u29F8]/g;
+
 function expandSource(raw: string): { expanded: string } | { missing: string } {
   let out = cleanScalar(raw);
-  // Paths copied from docs/terminals sometimes carry invisible characters or
-  // a fullwidth tilde. Normalize the common lookalikes before deciding the
-  // source is relative.
-  out = out.replace(/[\u200B-\u200D\u2060\uFEFF]/g, "");
-  out = out.replace(/^[\uFF5E\u301C]/, "~");
-  out = out.replace(/^~[\s]*\//, "~/");
+  out = out.replace(INVISIBLE_CHARS, "");
+  out = out.replace(SLASH_LOOKALIKES, "/");
+  // Home shorthand. `~` is not the only tilde a keyboard or a document can
+  // produce: macOS Option-N yields U+02DC, and U+223C/U+2053/U+FF5E/U+301C all
+  // render like `~`. Rather than enumerate them, treat any single leading
+  // character that cannot begin a path or a variable, followed by an optional
+  // space and a slash, as the home shorthand.
+  out = out.replace(/^([^\p{L}\p{N}._/$\\])[\s]*\//u, "~/");
   if (out === "~" || out.startsWith("~/")) {
     let home = process.env.HOME ?? process.env.USERPROFILE;
     if (!home) {
@@ -250,7 +259,11 @@ export function getExternalMounts(repoRoot: string): ExternalScanResult {
       // directory are both accepted.
       if (!isAbsolute(source)) {
         const shown = source.length > 60 ? `${source.slice(0, 60)}…` : source;
-        warnings.push(`${label}: source not absolute (${shown})`);
+        // An invisible or lookalike character cannot be seen in the message,
+        // so name the first non-ASCII codepoint in it.
+        const odd = [...source].find((ch) => (ch.codePointAt(0) ?? 0) > 0x7e);
+        const hex = odd ? (odd.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0") : "";
+        warnings.push(`${label}: source not absolute (${shown}${hex ? `; U+${hex}` : ""})`);
         continue;
       }
       let resolved: string;
