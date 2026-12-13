@@ -80,15 +80,28 @@ describe("external mounts through the path tools", () => {
     }
   });
 
-  it("inspect names a bare mount as a folder instead of failing on EISDIR", async () => {
+  it("inspect lists every declared mount with its source", async () => {
+    const f = fixture();
+    try {
+      const { out, text } = await run(inspectTool(f.ctx), { query: "external" });
+      assert.ok(!out.isError, text);
+      assert.match(text, new RegExp(`external/geometry -> ${f.mount}`));
+      assert.match(text, /Read a mount as external\/<name>\/<path>/);
+    } finally {
+      rmSync(f.base, { recursive: true, force: true });
+    }
+  });
+
+  it("inspect reports a bare mount as metadata, not a folder read", async () => {
     const f = fixture();
     try {
       const { out, text } = await run(inspectTool(f.ctx), {
         query: "external/geometry",
         detail: "full",
       });
-      assert.equal(out.isError, true);
-      assert.match(text, /folder, not a file/);
+      assert.ok(!out.isError, text);
+      assert.match(text, new RegExp(`<mount name="external/geometry" source="${f.mount}">`));
+      assert.match(text, /Read files as external\/geometry\/<path>/);
     } finally {
       rmSync(f.base, { recursive: true, force: true });
     }
@@ -149,6 +162,42 @@ describe("external mounts through the path tools", () => {
       const { text } = await run(grepTool(f.ctx), {
         pattern: "GEO-01",
         path: "external/geometry/docs",
+      });
+      assert.match(text, /^external\/geometry\/docs\/work-backlog\.md:\d+:GEO-01/m);
+    } finally {
+      rmSync(f.base, { recursive: true, force: true });
+    }
+  });
+
+  it("glob accepts the absolute source path named by the descriptor", async () => {
+    const f = fixture();
+    try {
+      const { text } = await run(globTool(f.ctx), { pattern: "**/*.md", path: f.mount });
+      assert.match(text, /external\/geometry\/docs\/work-backlog\.md/);
+    } finally {
+      rmSync(f.base, { recursive: true, force: true });
+    }
+  });
+
+  it("glob labels an absolute mount subdirectory by mount path", async () => {
+    const f = fixture();
+    try {
+      const { text } = await run(globTool(f.ctx), {
+        pattern: "*.md",
+        path: join(f.mount, "docs"),
+      });
+      assert.match(text, /external\/geometry\/docs\/work-backlog\.md/);
+    } finally {
+      rmSync(f.base, { recursive: true, force: true });
+    }
+  });
+
+  it("grep accepts the absolute source path named by the descriptor", async () => {
+    const f = fixture();
+    try {
+      const { text } = await run(grepTool(f.ctx), {
+        pattern: "GEO-01",
+        path: f.mount,
       });
       assert.match(text, /^external\/geometry\/docs\/work-backlog\.md:\d+:GEO-01/m);
     } finally {

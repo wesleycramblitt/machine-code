@@ -32,8 +32,8 @@
  * skipping malformed, missing-source, invalid-file-name, or nonexistent-path
  * descriptors while surfacing a warning for each skipped one.
  */
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { homedir } from "node:os";
 import { loadEnvFiles } from "../env.js";
 
@@ -337,4 +337,43 @@ export function parseMountPath(repoRoot: string, rel: string): MountPathRequest 
   const mount = getExternalMounts(repoRoot).mounts.find((m) => m.name === name);
   if (!mount || !mount.isFolder) return null;
   return { name, source: mount.source, sub, label: sub ? `external/${name}/${sub}` : `external/${name}` };
+}
+
+function canonicalPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+/**
+ * Map an absolute path that lies in a declared mount back to its mount name.
+ * This is the other half of `parseMountPath`: a descriptor names the machine
+ * path, and a caller that got that path can still use it without the tools
+ * treating it as an escape from the worktree.
+ */
+export function mountPathFor(
+  repoRoot: string,
+  abs: string,
+): { name: string; source: string; rel: string; label: string } | null {
+  if (!isAbsolute(abs)) return null;
+  const target = canonicalPath(abs);
+  for (const mount of getExternalMounts(repoRoot).mounts) {
+    const source = canonicalPath(mount.source);
+    if (!mount.isFolder) {
+      if (target === source) {
+        return { name: mount.name, source, rel: "", label: `external/${mount.name}` };
+      }
+      continue;
+    }
+    if (target === source) {
+      return { name: mount.name, source, rel: "", label: `external/${mount.name}` };
+    }
+    if (target.startsWith(source + sep)) {
+      const rel = target.slice(source.length + 1);
+      return { name: mount.name, source, rel, label: `external/${mount.name}/${rel}` };
+    }
+  }
+  return null;
 }

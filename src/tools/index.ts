@@ -11,7 +11,7 @@ import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { runDataTool } from "./run-data.js";
 import { webFetchTool } from "./web-fetch.js";
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { runProc } from "../proc.js";
 import {
   READ_CAP_BYTES,
@@ -49,7 +49,7 @@ import { askTool, type AskContext } from "./ask.js";
 import { skillTool, type SkillToolContext } from "./skill.js";
 import { contextTool } from "./context.js";
 import { inspectTool } from "./inspect.js";
-import { EXTERNAL_DIR, getExternalMounts, parseMountPath } from "../external/env.js";
+import { EXTERNAL_DIR, getExternalMounts, mountPathFor, parseMountPath } from "../external/env.js";
 import { finishTool, FinishParams, type FinishContext } from "./finish.js";
 import { renderModuleGraph } from "../map/modules.js";
 import { languageForPath, serverForLanguage } from "../lsp/servers.js";
@@ -2254,6 +2254,19 @@ function globScope(ctx: ToolContext, requestedPath: string, requestedPattern: st
       mount: true,
     };
   }
+  // A descriptor hands out the machine path; a caller that uses it directly
+  // must not be treated as escaping the worktree.
+  const absoluteMount = requestedPath && isAbsolute(requestedPath)
+    ? mountPathFor(repoRoot, requestedPath)
+    : null;
+  if (absoluteMount) {
+    return {
+      scope: requestedPath,
+      pattern: requestedPattern,
+      display: (file) => `${absoluteMount.label}/${file}`,
+      mount: true,
+    };
+  }
   // In a pattern the remainder after `external/<name>/` is the glob, not a
   // subpath, so only the mount name is consumed. `external/<name>.md` does not
   // match this form and stays an ordinary repo file.
@@ -2370,18 +2383,24 @@ export function grepTool(ctx: ToolContext): AgentTool<typeof GrepParams> {
         const repoRoot = ctx.repoRoot ?? ctx.root;
         const requestedPath = params.path?.trim() ?? "";
         const pathMount = requestedPath ? parseMountPath(repoRoot, requestedPath) : null;
+        const absoluteMount = !pathMount && requestedPath && isAbsolute(requestedPath)
+          ? mountPathFor(repoRoot, requestedPath)
+          : null;
+        const mountLabel = pathMount?.label ?? absoluteMount?.label;
         const scope = pathMount
           ? resolveWithin(pathMount.source, pathMount.sub || ".")
-          : requestedPath
-            ? resolveWithin(ctx.root, requestedPath)
-            : ctx.root;
+          : absoluteMount
+            ? requestedPath
+            : requestedPath
+              ? resolveWithin(ctx.root, requestedPath)
+              : ctx.root;
         let scopeIsFile = false;
         try {
           scopeIsFile = statSync(scope).isFile();
         } catch {
           return fail(`no such path: ${params.path ?? "."}`);
         }
-        if (scopeIsFile && !pathMount && isSecretPath(toRelative(ctx.root, scope))) return ok("no matches");
+        if (scopeIsFile && !mountLabel && isSecretPath(toRelative(ctx.root, scope))) return ok("no matches");
         const limit = Math.max(1, Math.floor(params.limit ?? 100));
         const context = Math.max(0, Math.floor(params.context ?? 2));
         const args = [
@@ -2399,7 +2418,7 @@ export function grepTool(ctx: ToolContext): AgentTool<typeof GrepParams> {
           "--",
           params.pattern,
         ];
-        if (pathMount) args.push(scope);
+        if (mountLabel) args.push(scope);
         else if (scope !== ctx.root) args.push(toRelative(ctx.root, scope));
         const proc = await runProc("rg", args, { cwd: ctx.root, timeoutMs: 30_000 });
         if (proc.outcome === "spawn-error") return fail(`configuration gap: ${proc.spawnError}`);
@@ -2414,12 +2433,12 @@ export function grepTool(ctx: ToolContext): AgentTool<typeof GrepParams> {
           return fail(`rg exited ${proc.code}: ${proc.stderr.trim() || "(no stderr)"}`);
         }
         let raw = proc.stdout.trimEnd();
-        if (pathMount) {
+        if (mountLabel) {
           // rg was handed the absolute mount path, so it prints absolute
           // results; re-label them the way the mount is addressed.
           raw = scopeIsFile
-            ? raw.split(scope).join(pathMount.label)
-            : raw.split(scope + sep).join(pathMount.label + "/");
+            ? raw.split(scope).join(mountLabel)
+            : raw.split(scope + sep).join(mountLabel + "/");
         }
         if (params.glob) {
           const matchers = globMatchers(params.glob);

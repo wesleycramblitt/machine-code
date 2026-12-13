@@ -15,7 +15,7 @@ import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import { allowlistUnderMount, capText, isBinaryFile, numberLinesCapped, resolveWithin } from "./safety.js";
-import { getExternalMounts, parseMountPath } from "../external/env.js";
+import { getExternalMounts, parseMountPath, type ExternalMount } from "../external/env.js";
 import { buildRepoMap, nestedDefinitionRange, rangeAround, symbolRange, type MapFile, type RepoMap } from "../map/deterministic.js";
 import { suggestTaskFilesFromMap, type SuggestedFile } from "../map/suggest.js";
 import type { ToolContext } from "./index.js";
@@ -187,6 +187,15 @@ function resolveExternalRead(root: string, rel: string): { abs: string; rel: str
   return { abs: admitted.rel, rel };
 }
 
+/** A bare folder mount is metadata, not a file to read. */
+function renderMountInfo(mount: ExternalMount): string {
+  const lines = [`<mount name="external/${mount.name}" source="${mount.source}">`];
+  if (mount.description) lines.push(mount.description);
+  lines.push(`Read files as external/${mount.name}/<path> or the source path.`);
+  lines.push("</mount>");
+  return lines.join("\n");
+}
+
 function fileSlice(
   source: string,
   params: { symbol?: string; offset?: number; limit?: number; around?: number },
@@ -315,7 +324,7 @@ export function inspectTool(ctx: ToolContext): AgentTool<typeof InspectParams> {
       "Keyword search falls back to file-content search when no symbol or path matches. " +
       "Use detail=outline for signatures, summary (default) for matched bodies, full for capped bodies; " +
       "offset/limit/around/symbol page a file. This replaces read and search — do not page with offset unless paging. " +
-      "A declared readonly mount is read as external/<mount>/<path>.",
+      "A declared readonly mount is read as external/<mount>/<path>; query external lists them with their sources.",
     parameters: InspectParams,
     prepareArguments: (args) => legacyToQuery(cleanInspectArgs(args as Record<string, unknown>) as Params) as Static<typeof InspectParams>,
     async execute(_id, raw: Static<typeof InspectParams>) {
@@ -343,6 +352,33 @@ export function inspectTool(ctx: ToolContext): AgentTool<typeof InspectParams> {
         } catch (error) {
           return fail(error instanceof Error ? error.message : String(error));
         }
+      }
+
+      // Discovery: the mount table is what turns `external/<name>` from an
+      // unknown path into a readable one. A bare mount returns its source and
+      // top-level entries instead of failing as a folder read.
+      const repoRoot = ctx.repoRoot ?? ctx.root;
+      if (query === "external" || query === "external/") {
+        const { mounts, warnings } = getExternalMounts(repoRoot);
+        if (mounts.length > 0) {
+          const lines = [`<mounts root="${repoRoot}">`];
+          for (const mount of mounts) {
+            lines.push(
+              `external/${mount.name} -> ${mount.source}${mount.description ? `  ${mount.description}` : ""}`,
+            );
+          }
+          for (const warning of warnings) lines.push(`warning: ${warning}`);
+          lines.push("Read a mount as external/<name>/<path>.");
+          lines.push("</mounts>");
+          return ok(lines.join("\n"));
+        }
+      }
+      const bareColon = /^external:([A-Za-z0-9-]+)$/.exec(query);
+      const bareSlash = parseMountPath(repoRoot, query);
+      const bareName = bareColon?.[1] ?? (bareSlash && !bareSlash.sub ? bareSlash.name : undefined);
+      if (bareName) {
+        const mount = getExternalMounts(repoRoot).mounts.find((m) => m.name === bareName);
+        if (mount?.isFolder) return ok(renderMountInfo(mount));
       }
 
       try {
