@@ -6,7 +6,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -33,16 +33,15 @@ describe("inspect legacy target", () => {
 });
 
 describe("inspect external mounts", () => {
-  it("reads descriptors from the main checkout, not the run worktree", async () => {
+  it("reads mounts.toml from the main checkout, not the run worktree", async () => {
     const main = mkdtempSync(join(tmpdir(), "mc-external-main-"));
     const worktree = mkdtempSync(join(tmpdir(), "mc-external-worktree-"));
     try {
-      mkdirSync(join(main, "external"));
       const source = join(main, "mounted-file.txt");
       writeFileSync(source, "mounted body\n", "utf8");
       writeFileSync(
-        join(main, "external", "mount.md"),
-        `source: ${source}\ndescription: test\n`,
+        join(main, "mounts.toml"),
+        `[[mount]]\nname = "mount"\nsource = "${source}"\ndescription = "test"\n`,
         "utf8",
       );
 

@@ -300,8 +300,8 @@ export { isAbsolute };
  * path when `target` is an `external:<name>` marker or an absolute path that
  * realpaths onto (or under) one of the currently listed mount sources for
  * `root`; otherwise `{ ok: false }`. The returned `rel` is the realpatted
- * mount path to read. The allowlist re-derives from `external/` descriptors
- * on every call, so a mount removed after launch stops resolving immediately.
+ * mount path to read. The allowlist re-derives from `mounts.toml` on every
+ * call, so a mount removed after launch stops resolving immediately.
  */
 export function allowlistUnderMount(
   root: string,

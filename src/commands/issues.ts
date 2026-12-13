@@ -11,8 +11,8 @@
  * Roles: architect may call issue:create and issue:update. Engineer and reference must not
  * call issue:create, issue:update, or issue:delete.
  *
- * Remote authoring: passing `mount` targets a mounted repo (an `external/`
- * descriptor that is a git repo with a `.machine_code/` tree). issue:list
+ * Remote authoring: passing `mount` targets a mounted repo (a `mounts.toml`
+ * entry that is a git repo with a `.machine_code/` tree). issue:list
  * and issue:show read that mount's issues tree; issue:create and issue:update
  * write a NEW issue under `.<mount>/.machine_code/issues/` — the single
  * allowed write under a readonly mount. A remote write is NOT a local
@@ -132,7 +132,7 @@ function legalIssueDirs(repoRoot: string): Set<string> {
 }
 
 /**
- * Resolve a `mount:` target against the repo's `external/` descriptors.
+ * Resolve a `mount:` target against the repo's `mounts.toml`.
  * Returns "local" when no mount was requested (the default). A requested
  * mount must be a git repo with a `.machine_code/` tree (`gitRoot` and
  * `machineCodePresent`): that is the only mount an architect may write remote
@@ -147,7 +147,7 @@ function remoteMountRoot(
   const { mounts } = getExternalMounts(ctx.repoRoot ?? ctx.root);
   const hit = mounts.find((m) => m.name === name);
   if (!hit) {
-    return { kind: "invalid", reason: `mount ${JSON.stringify(name)} is not a mounted folder; see the repo's external/ descriptors` };
+    return { kind: "invalid", reason: `mount ${JSON.stringify(name)} is not a mounted folder; see the repo's mounts.toml` };
   }
   if (!hit.gitRoot) {
     return { kind: "invalid", reason: `mount ${JSON.stringify(name)} is not a git repository; remote issue authoring needs a repo mount` };
@@ -189,7 +189,7 @@ export function issueCommands(root: string): CommandSpec[] {
       schema: {
         kind: { type: "string", description: "Filter: ideas | features | bugs | references." },
         status: { type: "string", description: "Filter: a legal status dir (todo | needs-human-review | failed-gates | failed-human-review | blocked | done; ideas also needs-research | researched)." },
-        mount: { type: "string", description: "Scope to a mounted repo's issue tree instead of this repo: a mount name from the repo's external/ descriptors. The mount must be a git repo with a .machine_code tree." },
+        mount: { type: "string", description: "Scope to a mounted repo's issue tree instead of this repo: a mount name from the repo's mounts.toml. The mount must be a git repo with a .machine_code tree." },
       },
       readonly: true,
       timeoutMs: 10_000,
@@ -270,7 +270,7 @@ export function issueCommands(root: string): CommandSpec[] {
       schema: {
         slug: { type: "string", description: "Issue slug (the filename without .md). Use issue:list to discover slugs." },
         path: { type: "string", description: "Explicit repo-relative path (.machine_code/issues/.../slug.md). Overrides slug." },
-        mount: { type: "string", description: "Read from a mounted repo's issue tree instead of this repo: a mount name from the repo's external/ descriptors that is a git repo with a .machine_code tree." },
+        mount: { type: "string", description: "Read from a mounted repo's issue tree instead of this repo: a mount name from the repo's mounts.toml that is a git repo with a .machine_code tree." },
       },
       readonly: true,
       timeoutMs: 10_000,
@@ -327,7 +327,7 @@ export function issueCommands(root: string): CommandSpec[] {
         keywords: { type: "string", description: "Comma-separated search phrases." },
         references: { type: "string", description: "Comma-separated exact store citations." },
         path: { type: "string", description: "Optional explicit repo-relative path. Must equal the legal issueDir path." },
-        mount: { type: "string", description: "Write a NEW issue into a mounted repo's .machine_code/issues tree instead of this repo: a mount name from the repo's external/ descriptors that is a git repo with a .machine_code tree. A remote write is not a local curation change and is never recorded for issue-curation:verify." },
+        mount: { type: "string", description: "Write a NEW issue into a mounted repo's .machine_code/issues tree instead of this repo: a mount name from the repo's mounts.toml that is a git repo with a .machine_code tree. A remote write is not a local curation change and is never recorded for issue-curation:verify." },
       },
       readonly: false,
       timeoutMs: 10_000,
@@ -478,7 +478,7 @@ export function issueCommands(root: string): CommandSpec[] {
         keywords: { type: "string", description: "Comma-separated search phrases." },
         commit: { type: "string", description: "Landing commit reference." },
         branch: { type: "string", description: "Feature branch name." },
-        mount: { type: "string", description: "Update an issue in a mounted repo's .machine_code/issues tree instead of this repo: a mount name from the repo's external/ descriptors that is a git repo with a .machine_code tree. A remote update is not a local curation change and is never recorded for issue-curation:verify." },
+        mount: { type: "string", description: "Update an issue in a mounted repo's .machine_code/issues tree instead of this repo: a mount name from the repo's mounts.toml that is a git repo with a .machine_code tree. A remote update is not a local curation change and is never recorded for issue-curation:verify." },
       },
       readonly: false,
       timeoutMs: 10_000,

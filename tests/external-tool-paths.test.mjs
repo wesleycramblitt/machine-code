@@ -1,9 +1,9 @@
 /**
- * External mounts are outside the run worktree. Once declared, they must be
- * usable through the normal path tools under the name the issue and the
- * descriptors use: `external/<mount>/<path>`. Before this, `glob` on that
- * prefix returned nothing and `inspect` fell into keyword search, so an
- * architect run concluded the mount was "not present in this worktree".
+ * External mounts are outside the run worktree. Once declared in mounts.toml,
+ * they must be usable through the normal path tools under the name the issues
+ * use: `external/<mount>/<path>`. Before this, `glob` on that prefix returned
+ * nothing and `inspect` fell into keyword search, so an architect run
+ * concluded the mount was "not present in this worktree".
  *
  * No network or provider calls. Run with: npm test
  */
@@ -21,17 +21,17 @@ function fixture() {
   const main = join(base, "main-checkout");
   const worktree = join(base, "run-worktree");
   const mount = join(base, "geometry-repo");
-  mkdirSync(join(main, "external"), { recursive: true });
-  mkdirSync(join(worktree, "external"), { recursive: true });
+  mkdirSync(main, { recursive: true });
+  mkdirSync(worktree, { recursive: true });
   mkdirSync(join(mount, "docs"), { recursive: true });
   mkdirSync(join(mount, "src"), { recursive: true });
   writeFileSync(join(mount, "docs", "work-backlog.md"), "# Backlog\nGEO-01 current task\n", "utf8");
   writeFileSync(join(mount, "src", "a.cpp"), "int geo_main() { return 0; }\n", "utf8");
-  const descriptor = `---\nname: geometry\nsource: ${mount}\ndescription: geometry repo\n---\n`;
-  // The descriptor is committed, so the run worktree has it; the mount source
-  // itself is not and never will be inside the worktree.
+  const config = `[[mount]]\nname = "geometry"\nsource = "${mount}"\ndescription = "geometry repo"\n`;
+  // The config is tracked, so the run worktree has it; the mount source itself
+  // is not and never will be inside the worktree.
   for (const root of [main, worktree]) {
-    writeFileSync(join(root, "external", "geometry.md"), descriptor, "utf8");
+    writeFileSync(join(root, "mounts.toml"), config, "utf8");
   }
   const ctx = { root: worktree, repoRoot: main, commands: new Map() };
   return { base, main, worktree, mount, ctx };
@@ -60,7 +60,7 @@ describe("external mounts through the path tools", () => {
     }
   });
 
-  it("inspect still reads the external:<mount> marker and the descriptor file", async () => {
+  it("inspect still reads the external:<mount> marker and the config file", async () => {
     const f = fixture();
     try {
       const colon = await run(inspectTool(f.ctx), {
@@ -69,12 +69,12 @@ describe("external mounts through the path tools", () => {
       });
       assert.match(colon.text, /GEO-01 current task/);
 
-      const descriptor = await run(inspectTool(f.ctx), {
-        query: "external/geometry.md",
+      const config = await run(inspectTool(f.ctx), {
+        query: "mounts.toml",
         detail: "full",
       });
-      assert.match(descriptor.text, /source:/);
-      assert.match(descriptor.text, /geometry repo/);
+      assert.match(config.text, /\[\[mount\]\]/);
+      assert.match(config.text, /geometry repo/);
     } finally {
       rmSync(f.base, { recursive: true, force: true });
     }
@@ -123,19 +123,6 @@ describe("external mounts through the path tools", () => {
       const { text } = await run(globTool(f.ctx), {
         pattern: "**/*.md",
         path: "external/geometry",
-      });
-      assert.match(text, /external\/geometry\/docs\/work-backlog\.md/);
-    } finally {
-      rmSync(f.base, { recursive: true, force: true });
-    }
-  });
-
-  it("glob maps a mount name under the external dir", async () => {
-    const f = fixture();
-    try {
-      const { text } = await run(globTool(f.ctx), {
-        pattern: "geometry/**/*.md",
-        path: "external",
       });
       assert.match(text, /external\/geometry\/docs\/work-backlog\.md/);
     } finally {

@@ -1,0 +1,13 @@
+# Copy this file to mounts.toml in the repo root and edit the values.
+# The file is tracked, so a fresh clone gets the same mounts.
+
+[[mount]]
+name = "platform"
+source = "../platform"
+description = "Shared platform checkout"
+
+# source may be:
+#   ../sibling        relative to the repo root (portable across clones)
+#   /absolute/path    absolute
+#   ~/code/sibling    home-relative
+#   $VAR / ${VAR}     from the shell, the repo .env, or ~/.machine_code/.env

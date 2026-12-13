@@ -509,16 +509,28 @@ resolved agent system prompt being previewed; like core tools it is fixed and
 cannot be switched off. Every subtab supports `/` filtering and `j/k`
 scrolling.
 
-Readonly external mounts are declared in the repo-root **`external/`**
-directory. Each `.md`/`.txt` file is one mount; its file name is the mount
-name (`external/platform.md` is `platform`). The file carries `source:` (an
-unquoted absolute path) and optional `description:`. The `---` delimiters some
-older descriptors use are optional; only the first `source:` and
-`description:` lines are read. A file source mounts one file; a directory
-source becomes a readable read-only folder mount. A mounted repo that also
-has a `.machine_code/` tree allows remote issue authoring; the mount itself
-does not require one. The **External** composer subtab lists those mounts;
-press `space` to include one in the run.
+Readonly external mounts are declared in the repo-root **`mounts.toml`**
+(tracked, so a fresh clone gets them) and optionally in
+`~/.machine_code/mounts.toml` for machine-local extras or overrides:
+
+```toml
+[[mount]]
+name = "platform"
+source = "../platform"      # relative to the repo root; ~, $VAR also work
+description = "Shared platform checkout"
+```
+
+A file source mounts one file; a directory source becomes a readable read-only
+folder mount. Sources may be absolute, relative to the repo root, `~/...`, or
+`$NAME`/`${NAME}`. Repo config reads the repo `.env` and falls back to
+`~/.machine_code/.env`; machine config reads only the machine `.env`; shell
+exports win in both. Repo mounts are unioned with machine mounts, and the
+machine entry wins on a name collision. A mounted repo that also has a
+`.machine_code/` tree allows remote issue authoring; the mount itself does not
+require one. Mounted files are read as `external/<name>/<path>` or by their
+absolute source path. The **External** composer subtab lists those mounts;
+press `space` to include one in the run. The old `external/*.md` descriptor
+directory is still read as a deprecated fallback.
 
 ### Model availability
 

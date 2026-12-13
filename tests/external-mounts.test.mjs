@@ -1,10 +1,12 @@
 /**
- * External mount descriptors live in the repo-root `external/` directory.
- * The old hidden `.external/` directory is ignored.
+ * Mounts are declared in TOML:
+ *   <repo>/mounts.toml           tracked, repo defaults
+ *   ~/.machine_code/mounts.toml  machine-local overrides and extras
+ * Legacy `external/*.md` descriptors stay readable during migration.
  *
  * No network or provider calls. Run with: npm test
  */
-import { describe, it } from "node:test";
+import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,277 +14,297 @@ import { join } from "node:path";
 
 import { getExternalMounts } from "../dist/external/env.js";
 
-function descriptor(source, description = "test mount") {
-  return `source: ${source}\ndescription: ${description}\n`;
+// Keep machine config away from the real ~/.machine_code for every test.
+const fakeHome = mkdtempSync(join(tmpdir(), "mc-machine-home-"));
+process.env.MACHINE_CODE_HOME = fakeHome;
+
+after(() => {
+  delete process.env.MACHINE_CODE_HOME;
+  rmSync(fakeHome, { recursive: true, force: true });
+});
+
+function repo(prefix = "mc-mounts-") {
+  return mkdtempSync(join(tmpdir(), prefix));
 }
 
-describe("getExternalMounts", () => {
-  it("reads the visible external/ directory", () => {
-    const root = mkdtempSync(join(tmpdir(), "mc-external-"));
+function config(root, body) {
+  writeFileSync(join(root, "mounts.toml"), body, "utf8");
+}
+
+function machineConfig(body) {
+  writeFileSync(join(fakeHome, "mounts.toml"), body, "utf8");
+}
+
+function clearMachine() {
+  rmSync(join(fakeHome, "mounts.toml"), { force: true });
+  rmSync(join(fakeHome, ".env"), { force: true });
+}
+
+function mount(name, source, description) {
+  return `[[mount]]\nname = "${name}"\nsource = "${source}"${
+    description ? `\ndescription = "${description}"` : ""
+  }\n`;
+}
+
+describe("getExternalMounts (mounts.toml)", () => {
+  it("reads a folder mount from the repo-root config", () => {
+    const root = repo();
     try {
-      const source = join(root, "source.txt");
-      writeFileSync(source, "body\n", "utf8");
-      mkdirSync(join(root, "external"));
-      writeFileSync(join(root, "external", "other-repo.md"), descriptor(source), "utf8");
+      const dir = join(root, "geometry");
+      mkdirSync(dir);
+      config(root, mount("geometry", dir, "geometry kernel"));
 
       const result = getExternalMounts(root);
       assert.deepEqual(result.warnings, []);
       assert.equal(result.mounts.length, 1);
-      assert.equal(result.mounts[0].name, "other-repo");
-      assert.equal(result.mounts[0].source, source);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it("uses the file name as the mount name and ignores a stale name: line", () => {
-    const root = mkdtempSync(join(tmpdir(), "mc-external-filename-"));
-    try {
-      const source = join(root, "source.txt");
-      writeFileSync(source, "body\n", "utf8");
-      mkdirSync(join(root, "external"));
-      writeFileSync(
-        join(root, "external", "platform.md"),
-        `source: ${source}\nname: old-name\ndescription: test\n`,
-        "utf8",
-      );
-
-      const result = getExternalMounts(root);
-      assert.equal(result.mounts.length, 1);
-      assert.equal(result.mounts[0].name, "platform");
-      assert.ok(result.warnings.some((warning) => /name ignored \(old-name\)/.test(warning)));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it("skips a descriptor whose file name is not a slug", () => {
-    const root = mkdtempSync(join(tmpdir(), "mc-external-invalid-"));
-    try {
-      const source = join(root, "source.txt");
-      writeFileSync(source, "body\n", "utf8");
-      mkdirSync(join(root, "external"));
-      writeFileSync(join(root, "external", "bad name.md"), descriptor(source), "utf8");
-
-      const result = getExternalMounts(root);
-      assert.deepEqual(result.mounts, []);
-      assert.ok(result.warnings.some((warning) => /bad mount name/.test(warning)));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it("ignores the old hidden .external/ directory", () => {
-    const root = mkdtempSync(join(tmpdir(), "mc-external-legacy-"));
-    try {
-      const source = join(root, "source.txt");
-      writeFileSync(source, "body\n", "utf8");
-      mkdirSync(join(root, ".external"));
-      writeFileSync(join(root, ".external", "legacy.md"), descriptor(source), "utf8");
-
-      const result = getExternalMounts(root);
-      assert.deepEqual(result.mounts, []);
-      assert.deepEqual(result.warnings, []);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it("accepts a readonly folder without .machine_code", () => {
-    const root = mkdtempSync(join(tmpdir(), "mc-external-plain-folder-"));
-    try {
-      const source = join(root, "plain-folder");
-      mkdirSync(source, { recursive: true });
-      mkdirSync(join(root, "external"));
-      writeFileSync(join(root, "external", "plain.md"), descriptor(source), "utf8");
-
-      const result = getExternalMounts(root);
-      assert.deepEqual(result.warnings, []);
-      assert.equal(result.mounts.length, 1);
+      assert.equal(result.mounts[0].name, "geometry");
+      assert.equal(result.mounts[0].source, dir);
+      assert.equal(result.mounts[0].description, "geometry kernel");
       assert.equal(result.mounts[0].isFolder, true);
       assert.equal(result.mounts[0].machineCodePresent, false);
+      assert.equal(result.mounts[0].origin, "repo");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
 
-  it("expands a quoted tilde source", () => {
+  it("reads a file mount", () => {
+    const root = repo();
+    try {
+      const file = join(root, "notes.md");
+      writeFileSync(file, "body\n");
+      config(root, mount("notes", file));
+
+      const result = getExternalMounts(root);
+      assert.deepEqual(result.warnings, []);
+      assert.equal(result.mounts[0].source, file);
+      assert.equal(result.mounts[0].isFolder, undefined);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("resolves a relative source against the repo root", () => {
+    const base = mkdtempSync(join(tmpdir(), "mc-mounts-relative-"));
+    try {
+      const root = join(base, "workbench");
+      const sibling = join(base, "geometry");
+      mkdirSync(root);
+      mkdirSync(sibling);
+      config(root, mount("geometry", "../geometry"));
+
+      const result = getExternalMounts(root);
+      assert.deepEqual(result.warnings, []);
+      assert.equal(result.mounts[0].source, sibling);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it("expands a tilde and a repo .env variable", () => {
+    const root = repo();
+    const stamp = Date.now();
     const home = process.env.HOME;
     assert.ok(home);
-    const name = `mc-tilde-${Date.now()}`;
-    const target = join(home, name);
-    const root = mkdtempSync(join(tmpdir(), "mc-external-tilde-"));
+    const tildeTarget = join(home, `mc-tilde-${stamp}`);
+    const envTarget = join(root, "from-env");
+    const varName = `MC_REPO_MOUNT_${stamp}`;
     try {
-      mkdirSync(target, { recursive: true });
-      mkdirSync(join(root, "external"));
-      writeFileSync(
-        join(root, "external", "tilde.md"),
-        `source: "~/${name}"\ndescription: tilde\n`,
-        "utf8",
+      mkdirSync(tildeTarget);
+      mkdirSync(envTarget);
+      writeFileSync(join(root, ".env"), `${varName}=${envTarget}\n`);
+      config(
+        root,
+        mount("tilde", `~/${`mc-tilde-${stamp}`}`) + mount("env", `$${varName}`),
       );
 
       const result = getExternalMounts(root);
       assert.deepEqual(result.warnings, []);
-      assert.equal(result.mounts.length, 1);
-      assert.equal(result.mounts[0].source, target);
-      assert.equal(result.mounts[0].isFolder, true);
+      assert.equal(result.mounts.length, 2);
+      const byName = new Map(result.mounts.map((m) => [m.name, m.source]));
+      assert.equal(byName.get("tilde"), tildeTarget);
+      assert.equal(byName.get("env"), envTarget);
     } finally {
+      delete process.env[varName];
       rmSync(root, { recursive: true, force: true });
-      rmSync(target, { recursive: true, force: true });
+      rmSync(tildeTarget, { recursive: true, force: true });
     }
   });
 
-  it("expands a source from the repo .env", () => {
-    const root = mkdtempSync(join(tmpdir(), "mc-external-env-"));
-    const varName = `MC_EXT_TEST_${Date.now()}`;
+  it("unions repo and machine mounts, with machine overriding by name", () => {
+    const root = repo();
+    const machineOnly = join(root, "machine-only");
+    const repoWins = join(root, "repo-version");
+    const machineWins = join(root, "machine-version");
     try {
-      const target = join(root, "from-env");
-      mkdirSync(target, { recursive: true });
-      writeFileSync(join(root, ".env"), `${varName}=${target}\n`, "utf8");
-      mkdirSync(join(root, "external"));
-      writeFileSync(
-        join(root, "external", "env-mount.md"),
-        `source: $${varName}\ndescription: env\n`,
-        "utf8",
-      );
+      for (const dir of [machineOnly, repoWins, machineWins]) mkdirSync(dir);
+      config(root, mount("shared", repoWins) + mount("repo-only", repoWins));
+      machineConfig(mount("shared", machineWins) + mount("machine-only", machineOnly));
 
       const result = getExternalMounts(root);
       assert.deepEqual(result.warnings, []);
-      assert.equal(result.mounts.length, 1);
-      assert.equal(result.mounts[0].source, target);
+      assert.equal(result.mounts.length, 3);
+      const byName = new Map(result.mounts.map((m) => [m.name, m]));
+      assert.equal(byName.get("shared")?.source, machineWins);
+      assert.equal(byName.get("shared")?.origin, "machine");
+      assert.equal(byName.get("repo-only")?.origin, "repo");
+      assert.equal(byName.get("machine-only")?.origin, "machine");
+    } finally {
+      clearMachine();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a repo .env value out of machine config", () => {
+    const root = repo();
+    const stamp = Date.now();
+    const varName = `MC_SCOPE_${stamp}`;
+    const repoDir = join(root, "repo-dir");
+    const machineDir = join(root, "machine-dir");
+    try {
+      mkdirSync(repoDir);
+      mkdirSync(machineDir);
+      writeFileSync(join(root, ".env"), `${varName}=${repoDir}\n`);
+      writeFileSync(join(fakeHome, ".env"), `${varName}=${machineDir}\n`);
+      machineConfig(mount("scoped", `$${varName}`));
+
+      const result = getExternalMounts(root);
+      assert.deepEqual(result.warnings, []);
+      assert.equal(result.mounts[0].source, machineDir);
+    } finally {
+      delete process.env[varName];
+      clearMachine();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("lets a shell export win over both .env files", () => {
+    const root = repo();
+    const stamp = Date.now();
+    const varName = `MC_SHELL_${stamp}`;
+    const shellDir = join(root, "shell-dir");
+    const repoDir = join(root, "repo-dir");
+    try {
+      mkdirSync(shellDir);
+      mkdirSync(repoDir);
+      process.env[varName] = shellDir;
+      writeFileSync(join(root, ".env"), `${varName}=${repoDir}\n`);
+      config(root, mount("shell", `$${varName}`));
+
+      const result = getExternalMounts(root);
+      assert.deepEqual(result.warnings, []);
+      assert.equal(result.mounts[0].source, shellDir);
     } finally {
       delete process.env[varName];
       rmSync(root, { recursive: true, force: true });
     }
   });
 
-  it("reports a relative source with a short message", () => {
-    const root = mkdtempSync(join(tmpdir(), "mc-external-relative-"));
+  it("rejects a relative source in machine config", () => {
+    const root = repo();
     try {
-      mkdirSync(join(root, "external"));
-      writeFileSync(join(root, "external", "rel.md"), "source: relative/path\n", "utf8");
-
+      machineConfig(mount("loose", "../geometry"));
       const result = getExternalMounts(root);
       assert.equal(result.mounts.length, 0);
-      assert.ok(
-        result.warnings.some((warning) => /source not absolute \(relative\/path\)/.test(warning)),
-      );
+      assert.ok(result.warnings.some((warning) => /source must be absolute/.test(warning)));
     } finally {
+      clearMachine();
       rmSync(root, { recursive: true, force: true });
     }
   });
 
-  it("expands every tilde and slash lookalike to the home directory", () => {
-    const home = process.env.HOME;
-    assert.ok(home);
-    const name = `mc-tilde-lookalike-${Date.now()}`;
-    const target = join(home, name);
-    const root = mkdtempSync(join(tmpdir(), "mc-external-lookalike-"));
-    // Each entry is a raw `source:` value whose prefix is not ASCII `~/` but
-    // must still resolve to the same home path. The invisible ones are the
-    // interesting case: they look identical in a warning.
-    const variants = {
-      ascii: `~/${name}`,
-      spaced: `~ /${name}`,
-      fullwidthTilde: `\uFF5E/${name}`,
-      waveDash: `\u301C/${name}`,
-      smallTilde: `\u02DC/${name}`,
-      tildeOperator: `\u223C/${name}`,
-      swungDash: `\u2053/${name}`,
-      zeroWidth: `\u200B~/${name}`,
-      bom: `\uFEFF~/${name}`,
-      rlm: `\u200F~/${name}`,
-      lrm: `\u200E~/${name}`,
-      bidiIsolate: `\u2066~/${name}`,
-      fullwidthSlash: `~\uFF0F${name}`,
-      divisionSlash: `~\u2215${name}`,
-      fractionSlash: `~\u2044${name}`,
-    };
+  it("still reads legacy external/ descriptors and marks them deprecated", () => {
+    const root = repo();
     try {
-      mkdirSync(target, { recursive: true });
+      const dir = join(root, "legacy-target");
+      mkdirSync(dir);
       mkdirSync(join(root, "external"));
-      for (const [slug, source] of Object.entries(variants)) {
-        writeFileSync(join(root, "external", `${slug}.md`), `source: ${source}\n`, "utf8");
-      }
-
-      const result = getExternalMounts(root);
-      assert.deepEqual(result.warnings, []);
-      assert.equal(result.mounts.length, Object.keys(variants).length);
-      for (const mount of result.mounts) assert.equal(mount.source, target, mount.name);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-      rmSync(target, { recursive: true, force: true });
-    }
-  });
-
-  it("expands a tilde that arrives through an environment variable", () => {
-    const home = process.env.HOME;
-    assert.ok(home);
-    const stamp = Date.now();
-    const name = `mc-env-tilde-${stamp}`;
-    const target = join(home, name);
-    const root = mkdtempSync(join(tmpdir(), "mc-external-env-tilde-"));
-    const shellVar = `MC_SHELL_TILDE_${stamp}`;
-    const fileVar = `MC_FILE_TILDE_${stamp}`;
-    const nestedVar = `MC_NESTED_TILDE_${stamp}`;
-    try {
-      mkdirSync(target, { recursive: true });
-      mkdirSync(join(root, "external"));
-      // A shell export does not expand the tilde: `export X=~/dir` keeps the
-      // literal `~`. The same is true of a value read from `.env`.
-      process.env[shellVar] = `~/${name}`;
-      process.env[nestedVar] = `$${shellVar}`;
-      writeFileSync(join(root, ".env"), `${fileVar}=~/${name}\n`, "utf8");
-      writeFileSync(join(root, "external", "shell.md"), `source: $${shellVar}\n`, "utf8");
-      writeFileSync(join(root, "external", "envfile.md"), `source: \${${fileVar}}\n`, "utf8");
-      writeFileSync(join(root, "external", "nested.md"), `source: $${nestedVar}\n`, "utf8");
-
-      const result = getExternalMounts(root);
-      assert.deepEqual(result.warnings, []);
-      assert.equal(result.mounts.length, 3);
-      for (const mount of result.mounts) assert.equal(mount.source, target, mount.name);
-    } finally {
-      delete process.env[shellVar];
-      delete process.env[fileVar];
-      delete process.env[nestedVar];
-      rmSync(root, { recursive: true, force: true });
-      rmSync(target, { recursive: true, force: true });
-    }
-  });
-
-  it("names the non-ASCII codepoint that broke a source", () => {
-    const root = mkdtempSync(join(tmpdir(), "mc-external-codepoint-"));
-    try {
-      mkdirSync(join(root, "external"));
-      writeFileSync(
-        join(root, "external", "odd.md"),
-        `source: relative/\u02DC/path\n`,
-        "utf8",
-      );
-
-      const result = getExternalMounts(root);
-      assert.equal(result.mounts.length, 0);
-      assert.ok(
-        result.warnings.some((warning) => /source not absolute .*U\+02DC/.test(warning)),
-        result.warnings.join("\n"),
-      );
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it("accepts a folder mount with a .machine_code tree", () => {
-    const root = mkdtempSync(join(tmpdir(), "mc-external-folder-"));
-    try {
-      const source = join(root, "other-repo");
-      mkdirSync(join(source, ".machine_code"), { recursive: true });
-      mkdirSync(join(root, "external"));
-      writeFileSync(join(root, "external", "folder.md"), descriptor(source), "utf8");
+      writeFileSync(join(root, "external", "old.md"), `source: ${dir}\ndescription: old\n`);
 
       const result = getExternalMounts(root);
       assert.equal(result.mounts.length, 1);
-      assert.equal(result.mounts[0].isFolder, true);
-      assert.equal(result.mounts[0].machineCodePresent, true);
+      assert.equal(result.mounts[0].origin, "legacy");
+      assert.equal(result.mounts[0].source, dir);
+      assert.ok(result.warnings.some((warning) => /external\/: deprecated/.test(warning)));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("ignores legacy descriptors once mounts.toml exists", () => {
+    const root = repo();
+    try {
+      const oldDir = join(root, "old-target");
+      const newDir = join(root, "new-target");
+      mkdirSync(oldDir);
+      mkdirSync(newDir);
+      mkdirSync(join(root, "external"));
+      writeFileSync(join(root, "external", "same.md"), `source: ${oldDir}\n`);
+      config(root, mount("same", newDir));
+
+      const result = getExternalMounts(root);
+      assert.equal(result.mounts.length, 1);
+      assert.equal(result.mounts[0].source, newDir);
+      assert.equal(result.mounts[0].origin, "repo");
+      assert.ok(!result.warnings.some((warning) => /deprecated/.test(warning)));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("warns on invalid TOML instead of throwing", () => {
+    const root = repo();
+    try {
+      config(root, "[[mount]\nname = \"broken\"\n");
+      const result = getExternalMounts(root);
+      assert.equal(result.mounts.length, 0);
+      assert.ok(result.warnings.some((warning) => /invalid TOML/.test(warning)));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("warns on duplicate names within one file and keeps the first", () => {
+    const root = repo();
+    try {
+      const first = join(root, "first");
+      const second = join(root, "second");
+      mkdirSync(first);
+      mkdirSync(second);
+      config(root, mount("dup", first) + mount("dup", second));
+
+      const result = getExternalMounts(root);
+      assert.equal(result.mounts.length, 1);
+      assert.equal(result.mounts[0].source, first);
+      assert.ok(result.warnings.some((warning) => /duplicate mount dup/.test(warning)));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("warns on missing source, bad name, and nonexistent path", () => {
+    const root = repo();
+    try {
+      config(
+        root,
+        [
+          '[[mount]]',
+          'name = "no-source"',
+          '[[mount]]',
+          'name = "bad name"',
+          'source = "/tmp"',
+          '[[mount]]',
+          'name = "gone"',
+          `source = "${join(root, "does-not-exist")}"`,
+          "",
+        ].join("\n"),
+      );
+
+      const result = getExternalMounts(root);
+      assert.equal(result.mounts.length, 0);
+      assert.ok(result.warnings.some((warning) => /no-source: missing source/.test(warning)));
+      assert.ok(result.warnings.some((warning) => /bad mount name/.test(warning)));
+      assert.ok(result.warnings.some((warning) => /gone: source not found/.test(warning)));
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

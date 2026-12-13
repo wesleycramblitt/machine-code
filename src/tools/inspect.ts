@@ -123,7 +123,7 @@ function isFileOnDisk(root: string, query: string): boolean {
  * one of the currently listed mount sources. Returns null for anything else:
  * a repo-relative path, an unknown marker, an absolute path outside the
  * allowlist, or a repo with no mounts. The allowlist is re-derived from
- * `external/` descriptors on every call; nothing is cached here, so a mount
+ * `mounts.toml` on every call; nothing is cached here, so a mount
  * removed after launch stops resolving immediately.
  */
 /** Cache of (repo root + mount name) -> source. The root is part of the key:
@@ -138,8 +138,8 @@ function resolveExternalRead(root: string, rel: string): { abs: string; rel: str
   // escaping subpath, a file absent from the mount — is refused.
   //
   // The natural `external/<name>/<path>` spelling is accepted too, but only
-  // when it names a declared mount, so a descriptor file (`external/foo.md`)
-  // and an ordinary repo directory keep their normal read behavior.
+  // when it names a declared mount, so an ordinary repo path keeps its
+  // normal read behavior.
   let markerRel = rel;
   if (!rel.startsWith("external:")) {
     const slash = parseMountPath(root, rel);
@@ -415,8 +415,8 @@ export function inspectTool(ctx: ToolContext): AgentTool<typeof InspectParams> {
         // External mounts are not in-repo files, so detect them separately:
         // an `external:<name>` marker or an absolute path that realpaths onto a
         // listed mount source is admitted here (deny-by-default, allowlist
-        // re-derived from external/ descriptors on every call).
-        // External descriptors are repo configuration and may be uncommitted
+        // re-derived from mounts.toml on every call).
+        // Mount config is repo configuration and may be uncommitted
         // in the main checkout. The run worktree only has committed/tracked
         // files, so resolve mounts from `repoRoot`, not the worktree root.
         const externalRead = !queryIsFile

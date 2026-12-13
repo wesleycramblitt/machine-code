@@ -1,44 +1,47 @@
 /**
- * machine_code — external mount descriptors.
+ * machine_code — external mounts (read-only paths outside the repo).
  *
- * Repo-root directory `<repo>/external/` holds descriptor
- * files that advertise cross-repo working sets to agents on runs. Each
- * descriptor is a small text file (`.md` or `.txt`) with a strict front-matter
- * block:
+ * A mount is a name, a source path, and an optional one-line description.
+ * Mounts are declared in TOML so the repo file is tracked and a `git pull` is
+ * enough on another machine:
  *
- *   source: <absolute filesystem path>   (required; must exist; file, folder, or git repo)
- *   description: <one line>              (optional)
+ *   <repo>/mounts.toml             tracked, repo root, repo defaults
+ *   ~/.machine_code/mounts.toml    machine-local overrides and extras
  *
- * `source` may reference environment variables as `$NAME` or `${NAME}` and a
- * leading `~` for the home directory. Variables come from the shell or the
- * repo `.env` file (see `src/env.ts`: `.env` files load from the working
- * directory up to the filesystem root, plus the machine home `.env`, without
- * overriding already-exported variables). A descriptor whose variable is
- * unset is skipped with a warning.
+ * Both files use the same schema:
  *
- * The descriptor file name is the mount name: `external/platform.md` is the
- * `platform` mount. The name must be alphanumerics + dashes.
+ *   [[mount]]
+ *   name = "platform"
+ *   source = "../platform"        # relative to the repo root for repo config
+ *   description = "one line"
  *
- * Mounted bodies live on arbitrary host paths (other repos, /tmp, a remote
- * mount). They are readonly mounts, never repository files, so the context
- * assembler must inline their bodies rather than reference the symbol map.
- * A file source mounts a single readonly file. A directory source mounts a
- * folder. When the directory is a git repo (has a `.git`), the root and
- * remote URL are recorded. Directory mounts are readonly regardless of
- * whether they carry a `.machine_code/` tree; that tree only enables remote
- * issue authoring for the mount. No issue scanning or building is done on a
- * mount.
- * The parser returns an ordered list of `{ name, description, source, ... }`,
- * skipping malformed, missing-source, invalid-file-name, or nonexistent-path
- * descriptors while surfacing a warning for each skipped one.
+ * `source` may be absolute, relative to the repo root (repo file only), or use
+ * `~`, `$NAME`, `${NAME}`. Repo config reads repo `.env` values and falls back
+ * to the machine layer; machine config reads only the machine `.env`. Shell
+ * exports win in both.
+ *
+ * Precedence is legacy `external/` descriptors < repo `mounts.toml` < machine
+ * `mounts.toml`. A mount whose source is missing, unreadable, or depends on
+ * an unset variable is skipped with a short warning.
+ *
+ * Repo-relative sources are the portable form: the workbench and its sibling
+ * repos keep the same relative layout on every clone. Legacy `external/` is
+ * still read (deprecated) so repos can migrate at their own pace.
+ *
+ * Mounted bodies are readonly, never repository files, so the context
+ * assembler inlines them rather than referencing the symbol map. A file source
+ * mounts one file; a directory source mounts the whole tree. A directory mount
+ * that carries `.machine_code/` may also receive remotely authored issues; the
+ * mount itself is readonly either way.
  */
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { homedir } from "node:os";
-import { loadEnvFiles } from "../env.js";
+import { parse as parseToml } from "smol-toml";
+import { envValue, loadEnvFiles, machineHome, type EnvScope } from "../env.js";
 
 export interface ExternalMount {
-  /** Mount slug, derived from the descriptor file name. */
+  /** Mount name, from the config `name` key (legacy: the file name). */
   name: string;
   /** One line the agent can read (optional). */
   description?: string;
@@ -56,15 +59,29 @@ export interface ExternalMount {
   /** True when the directory mount has a `.machine_code/` tree; this enables
    * remote issue authoring, not the readonly mount itself. */
   machineCodePresent?: boolean;
+  /** Which declaration won for this name. */
+  origin?: "legacy" | "repo" | "machine";
 }
 
 export interface ExternalScanResult {
   mounts: ExternalMount[];
-  /** One warning per skipped/malformed descriptor. */
+  /** One warning per skipped/malformed entry. */
   warnings: string[];
 }
 
+interface RawMount {
+  name: string;
+  source: string;
+  description?: string;
+}
+
 const NAME_RE = /^[A-Za-z0-9-]+$/;
+const REPO_CONFIG = "mounts.toml";
+const REPO_CONFIG_LABEL = REPO_CONFIG;
+const MACHINE_CONFIG_LABEL = "machine mounts.toml";
+
+/** Deprecated descriptor directory, kept only so existing repos keep working. */
+export const EXTERNAL_DIR = "external";
 
 /**
  * Find the git dir for a repo root. A normal repo has `<root>/.git/`; a
@@ -111,7 +128,7 @@ function readRemoteUrl(configPath: string | undefined): string | undefined {
   return undefined;
 }
 
-/** `source: <path>` front-matter line. */
+/** `source: <path>` line in a legacy descriptor. */
 function parseLine(content: string, key: "source" | "name" | "description"): string | undefined {
   const prefix = `${key}:`;
   for (const raw of content.split("\n")) {
@@ -164,9 +181,12 @@ const VAR_REF = /\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))/g;
  * a `~` (shell exports and `.env` values are not tilde-expanded when they are
  * assigned) and a variable value can hold another `$NAME`. Returns a
  * `{ missing }` result when a referenced variable (or HOME for `~`) is unset,
- * so the caller can skip the descriptor instead of mounting the wrong path.
+ * so the caller can skip the mount instead of resolving the wrong path.
  */
-function expandSource(raw: string): { expanded: string } | { missing: string } {
+function expandSource(
+  raw: string,
+  lookup: (name: string) => string | undefined,
+): { expanded: string } | { missing: string } {
   let out = cleanScalar(raw);
   for (let pass = 0; pass < 8; pass += 1) {
     const before = out;
@@ -186,7 +206,7 @@ function expandSource(raw: string): { expanded: string } | { missing: string } {
     let missing: string | undefined;
     out = out.replace(VAR_REF, (match, braced, plain) => {
       const name = (braced ?? plain) as string;
-      const value = process.env[name];
+      const value = lookup(name);
       if (value === undefined) {
         missing = name;
         return match;
@@ -199,117 +219,203 @@ function expandSource(raw: string): { expanded: string } | { missing: string } {
   return { expanded: out };
 }
 
-/** Canonical repo-specific descriptor directory. */
-export const EXTERNAL_DIR = "external";
+/** Read `[[mount]]` entries from a TOML config file. */
+function readTomlMounts(file: string, label: string, warnings: string[]): RawMount[] {
+  if (!existsSync(file)) return [];
+  let parsed: unknown;
+  try {
+    parsed = parseToml(readFileSync(file, "utf8"));
+  } catch {
+    warnings.push(`${label}: invalid TOML`);
+    return [];
+  }
+  const table = (parsed as { mount?: unknown } | null)?.mount;
+  if (table === undefined) return [];
+  if (!Array.isArray(table)) {
+    warnings.push(`${label}: mount must be an array of tables`);
+    return [];
+  }
+  const entries: RawMount[] = [];
+  for (const item of table) {
+    if (item === null || typeof item !== "object") {
+      warnings.push(`${label}: invalid mount entry`);
+      continue;
+    }
+    const record = item as Record<string, unknown>;
+    const name = typeof record.name === "string" ? record.name.trim() : "";
+    const source = typeof record.source === "string" ? record.source : "";
+    const description = typeof record.description === "string" ? record.description.trim() : "";
+    if (!name) {
+      warnings.push(`${label}: mount missing name`);
+      continue;
+    }
+    if (!NAME_RE.test(name)) {
+      warnings.push(`${label}: bad mount name (${name})`);
+      continue;
+    }
+    if (!source.trim()) {
+      warnings.push(`${label}: ${name}: missing source`);
+      continue;
+    }
+    entries.push({ name, source, ...(description ? { description } : {}) });
+  }
+  return entries;
+}
+
+/** Read the deprecated `external/*.md` descriptors. */
+function readLegacyMounts(repoRoot: string, warnings: string[]): RawMount[] {
+  const dir = join(repoRoot, EXTERNAL_DIR);
+  let entries: string[];
+  try {
+    if (!existsSync(dir) || !statSync(dir).isDirectory()) return [];
+    entries = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const mounts: RawMount[] = [];
+  for (const file of entries.sort()) {
+    if (!/\.(md|txt)$/.test(file)) continue;
+    const label = `${EXTERNAL_DIR}/${file}`;
+    const name = file.replace(/\.(md|txt)$/, "");
+    if (!NAME_RE.test(name)) {
+      warnings.push(`${label}: bad mount name`);
+      continue;
+    }
+    let content: string;
+    try {
+      const path = join(dir, file);
+      if (!statSync(path).isFile()) continue;
+      content = readFileSync(path, "utf8");
+    } catch {
+      warnings.push(`${label}: unreadable`);
+      continue;
+    }
+    const source = parseLine(content, "source");
+    if (!source) {
+      warnings.push(`${label}: missing source`);
+      continue;
+    }
+    const description = cleanScalar(parseLine(content, "description") ?? "");
+    mounts.push({ name, source, ...(description ? { description } : {}) });
+  }
+  if (mounts.length > 0) {
+    warnings.push(`${EXTERNAL_DIR}/: deprecated, use ${REPO_CONFIG}`);
+  }
+  return mounts;
+}
+
+/** Resolve one declared mount to an existing file or folder. */
+function materialize(
+  raw: RawMount,
+  scope: EnvScope,
+  repoRoot: string,
+  label: string,
+): { mount: ExternalMount } | { warning: string } {
+  const expanded = expandSource(raw.source, (name) => envValue(name, scope));
+  if ("missing" in expanded) {
+    return { warning: `${label}: ${raw.name}: unset $${expanded.missing}` };
+  }
+  let source = expanded.expanded;
+  if (!isAbsolute(source)) {
+    if (scope === "machine") {
+      return { warning: `${label}: ${raw.name}: source must be absolute` };
+    }
+    // Repo config: relative paths are anchored to the repo root, which is the
+    // portable form (`../sibling`). This is not cwd-relative.
+    source = resolve(repoRoot, source);
+  }
+  let resolved: string;
+  let isDirectory: boolean;
+  try {
+    resolved = resolve(source);
+    if (!existsSync(resolved)) {
+      return { warning: `${label}: ${raw.name}: source not found` };
+    }
+    isDirectory = statSync(resolved).isDirectory();
+  } catch {
+    return { warning: `${label}: ${raw.name}: source unreadable` };
+  }
+  if (!isDirectory) {
+    return {
+      mount: {
+        name: raw.name,
+        source: resolved,
+        ...(raw.description ? { description: raw.description } : {}),
+      },
+    };
+  }
+  // Directory source: a folder or git repo. Readonly regardless of
+  // `.machine_code`; that tree only enables remote issue authoring later.
+  const gitConfig = gitConfigPath(resolved);
+  return {
+    mount: {
+      name: raw.name,
+      source: resolved,
+      isFolder: true,
+      machineCodePresent: existsSync(join(resolved, ".machine_code")),
+      ...(gitConfig ? { gitRoot: resolved, remoteUrl: readRemoteUrl(gitConfig) } : {}),
+      ...(raw.description ? { description: raw.description } : {}),
+    },
+  };
+}
 
 /**
- * Scan `<repo>/external/` and parse every descriptor file. Files are ordered
- * by name (deterministic); malformed descriptors are skipped with a warning,
- * never thrown. A nonexistent or non-directory `external/` silently yields
- * no mounts.
+ * Load every mount declaration and union them:
+ * legacy `external/` < repo `mounts.toml` < machine `mounts.toml`.
+ * A later layer wins by name; duplicates inside one layer are skipped after
+ * the first. Invalid entries never displace a valid lower-precedence one.
  */
 export function getExternalMounts(repoRoot: string): ExternalScanResult {
   try {
     loadEnvFiles(repoRoot);
   } catch {
-    // Env loading never fails the scan; unset vars warn per descriptor.
+    // Env loading never fails the scan; unset vars warn per mount.
   }
-  const mounts: ExternalMount[] = [];
   const warnings: string[] = [];
+  const repoConfig = join(repoRoot, REPO_CONFIG);
+  // Once a repo has a tracked config, legacy descriptors are ignored rather
+  // than merged: a half-migrated repo must not silently keep two sources, and
+  // vendored `external/` trees can contain unrelated markdown.
+  const legacy = existsSync(repoConfig) ? [] : readLegacyMounts(repoRoot, warnings);
+  const layers: Array<{
+    origin: ExternalMount["origin"];
+    scope: EnvScope;
+    label: string;
+    entries: RawMount[];
+  }> = [
+    { origin: "legacy", scope: "repo", label: EXTERNAL_DIR, entries: legacy },
+    {
+      origin: "repo",
+      scope: "repo",
+      label: REPO_CONFIG_LABEL,
+      entries: readTomlMounts(repoConfig, REPO_CONFIG_LABEL, warnings),
+    },
+    {
+      origin: "machine",
+      scope: "machine",
+      label: MACHINE_CONFIG_LABEL,
+      entries: readTomlMounts(join(machineHome(), REPO_CONFIG), MACHINE_CONFIG_LABEL, warnings),
+    },
+  ];
 
-  const scan = (dirName: string): void => {
-    const dir = join(repoRoot, dirName);
-    let entries: string[];
-    try {
-      if (!existsSync(dir) || !statSync(dir).isDirectory()) return;
-      entries = readdirSync(dir);
-    } catch {
-      // An unreadable descriptor dir is not a run failure.
-      return;
+  const chosen = new Map<string, ExternalMount>();
+  for (const layer of layers) {
+    const seen = new Set<string>();
+    for (const entry of layer.entries) {
+      if (seen.has(entry.name)) {
+        warnings.push(`${layer.label}: duplicate mount ${entry.name}`);
+        continue;
+      }
+      seen.add(entry.name);
+      const result = materialize(entry, layer.scope, repoRoot, layer.label);
+      if ("warning" in result) {
+        warnings.push(result.warning);
+        continue;
+      }
+      chosen.set(entry.name, { ...result.mount, origin: layer.origin });
     }
-
-    for (const file of entries.sort()) {
-      if (!/\.(md|txt)$/.test(file)) continue;
-      const label = `${dirName}/${file}`;
-      const name = file.replace(/\.(md|txt)$/, "");
-      if (!NAME_RE.test(name)) {
-        warnings.push(`${label}: bad mount name`);
-        continue;
-      }
-      const path = join(dir, file);
-      let content: string;
-      try {
-        if (!statSync(path).isFile()) continue;
-        content = readFileSync(path, "utf8");
-      } catch {
-        warnings.push(`${label}: unreadable`);
-        continue;
-      }
-      const rawSource = parseLine(content, "source");
-      const description = cleanScalar(parseLine(content, "description") ?? "");
-      const declaredName = cleanScalar(parseLine(content, "name") ?? "");
-      if (declaredName && declaredName !== name) {
-        warnings.push(`${label}: name ignored (${declaredName})`);
-      }
-      if (!rawSource) {
-        warnings.push(`${label}: missing source`);
-        continue;
-      }
-      const expanded = expandSource(rawSource);
-      if ("missing" in expanded) {
-        warnings.push(`${label}: unset $${expanded.missing}`);
-        continue;
-      }
-      const source = expanded.expanded;
-      if (mounts.some((m) => m.name === name)) {
-        warnings.push(`${label}: duplicate mount name`);
-        continue;
-      }
-      // Resolve with realpath so the mounted target's canonical path is
-      // reported. It must be absolute and exist at run time; a file or a
-      // directory are both accepted.
-      if (!isAbsolute(source)) {
-        const shown = source.length > 60 ? `${source.slice(0, 60)}…` : source;
-        // An invisible or lookalike character cannot be seen in the message,
-        // so name the first non-ASCII codepoint in it.
-        const odd = [...source].find((ch) => (ch.codePointAt(0) ?? 0) > 0x7e);
-        const hex = odd ? (odd.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0") : "";
-        warnings.push(`${label}: source not absolute (${shown}${hex ? `; U+${hex}` : ""})`);
-        continue;
-      }
-      let resolved: string;
-      let isDirectory: boolean;
-      try {
-        resolved = resolve(source);
-        if (!existsSync(resolved)) {
-          warnings.push(`${label}: source does not exist`);
-          continue;
-        }
-        isDirectory = statSync(resolved).isDirectory();
-      } catch {
-        warnings.push(`${label}: source unreadable`);
-        continue;
-      }
-      if (!isDirectory) {
-        mounts.push({ name, source: resolved, ...(description ? { description } : {}) });
-        continue;
-      }
-      // Directory source: a folder or git repo. Readonly regardless of
-      // `.machine_code`; that tree only enables remote issue authoring later.
-      const gitConfig = gitConfigPath(resolved);
-      const machineMount: ExternalMount = {
-        name,
-        source: resolved,
-        isFolder: true,
-        machineCodePresent: existsSync(join(resolved, ".machine_code")),
-        ...(gitConfig ? { gitRoot: resolved, remoteUrl: readRemoteUrl(gitConfig) } : {}),
-        ...(description ? { description } : {}),
-      };
-      mounts.push(machineMount);
-    }
-  };
-
-  scan(EXTERNAL_DIR);
+  }
+  const mounts = [...chosen.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   return { mounts, warnings };
 }
 
@@ -325,9 +431,9 @@ export interface MountPathRequest {
 
 /**
  * Map `external/<name>[/sub...]` onto a declared folder mount of `repoRoot`.
- * Descriptor files (`external/<name>.md`) and prefixes that do not name a
- * mount return null, so callers keep normal in-repo behavior. Traversal of
- * `sub` is the caller's job (`resolveWithin`), not this parser's.
+ * Paths that do not name a mount return null, so callers keep normal in-repo
+ * behavior. Traversal of `sub` is the caller's job (`resolveWithin`), not this
+ * parser's.
  */
 export function parseMountPath(repoRoot: string, rel: string): MountPathRequest | null {
   const match = /^external\/([A-Za-z0-9-]+)(?:\/([^]*))?$/.exec(rel.trim());
@@ -349,9 +455,9 @@ function canonicalPath(path: string): string {
 
 /**
  * Map an absolute path that lies in a declared mount back to its mount name.
- * This is the other half of `parseMountPath`: a descriptor names the machine
- * path, and a caller that got that path can still use it without the tools
- * treating it as an escape from the worktree.
+ * This is the other half of `parseMountPath`: config names the machine path,
+ * and a caller that got that path can still use it without the tools treating
+ * it as an escape from the worktree.
  */
 export function mountPathFor(
   repoRoot: string,

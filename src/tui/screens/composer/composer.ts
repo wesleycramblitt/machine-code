@@ -490,12 +490,11 @@ export function renderComposer(props: ComposerProps): ComposerFrame {
     available: true,
     counted: false,
   }));
-  // Empty and invalid descriptor folders are the common "nothing shows up"
-  // case. Name the directory and each skipped file instead of rendering an
-  // empty section with no explanation.
+  // Empty and invalid configs are the common "nothing shows up" case. Name
+  // the file and the schema instead of rendering an empty section.
   if (externalItems.length === 0) {
     externalItems.push({
-      text: `No mounts — add external/<name>.md with source: <absolute path>`,
+      text: `No mounts — add mounts.toml with [[mount]] name/source`,
       chars: 0,
       exists: false,
       key: "external-empty",
