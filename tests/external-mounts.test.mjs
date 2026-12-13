@@ -12,8 +12,8 @@ import { join } from "node:path";
 
 import { getExternalMounts } from "../dist/external/env.js";
 
-function descriptor(name, source, description = "test mount") {
-  return `source: ${source}\nname: ${name}\ndescription: ${description}\n`;
+function descriptor(source, description = "test mount") {
+  return `source: ${source}\ndescription: ${description}\n`;
 }
 
 describe("getExternalMounts", () => {
@@ -23,7 +23,7 @@ describe("getExternalMounts", () => {
       const source = join(root, "source.txt");
       writeFileSync(source, "body\n", "utf8");
       mkdirSync(join(root, "external"));
-      writeFileSync(join(root, "external", "repo.md"), descriptor("other-repo", source), "utf8");
+      writeFileSync(join(root, "external", "other-repo.md"), descriptor(source), "utf8");
 
       const result = getExternalMounts(root);
       assert.deepEqual(result.warnings, []);
@@ -35,13 +35,50 @@ describe("getExternalMounts", () => {
     }
   });
 
+  it("uses the file name as the mount name and ignores a stale name: line", () => {
+    const root = mkdtempSync(join(tmpdir(), "mc-external-filename-"));
+    try {
+      const source = join(root, "source.txt");
+      writeFileSync(source, "body\n", "utf8");
+      mkdirSync(join(root, "external"));
+      writeFileSync(
+        join(root, "external", "platform.md"),
+        `source: ${source}\nname: old-name\ndescription: test\n`,
+        "utf8",
+      );
+
+      const result = getExternalMounts(root);
+      assert.equal(result.mounts.length, 1);
+      assert.equal(result.mounts[0].name, "platform");
+      assert.ok(result.warnings.some((warning) => /ignoring name: old-name/.test(warning)));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("skips a descriptor whose file name is not a slug", () => {
+    const root = mkdtempSync(join(tmpdir(), "mc-external-invalid-"));
+    try {
+      const source = join(root, "source.txt");
+      writeFileSync(source, "body\n", "utf8");
+      mkdirSync(join(root, "external"));
+      writeFileSync(join(root, "external", "bad name.md"), descriptor(source), "utf8");
+
+      const result = getExternalMounts(root);
+      assert.deepEqual(result.mounts, []);
+      assert.ok(result.warnings.some((warning) => /file name must be alphanumerics or dashes/.test(warning)));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("ignores the old hidden .external/ directory", () => {
     const root = mkdtempSync(join(tmpdir(), "mc-external-legacy-"));
     try {
       const source = join(root, "source.txt");
       writeFileSync(source, "body\n", "utf8");
       mkdirSync(join(root, ".external"));
-      writeFileSync(join(root, ".external", "legacy.md"), descriptor("legacy", source), "utf8");
+      writeFileSync(join(root, ".external", "legacy.md"), descriptor(source), "utf8");
 
       const result = getExternalMounts(root);
       assert.deepEqual(result.mounts, []);
@@ -57,7 +94,7 @@ describe("getExternalMounts", () => {
       const source = join(root, "other-repo");
       mkdirSync(join(source, ".machine_code"), { recursive: true });
       mkdirSync(join(root, "external"));
-      writeFileSync(join(root, "external", "folder.md"), descriptor("folder", source), "utf8");
+      writeFileSync(join(root, "external", "folder.md"), descriptor(source), "utf8");
 
       const result = getExternalMounts(root);
       assert.equal(result.mounts.length, 1);

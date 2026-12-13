@@ -7,8 +7,10 @@
  * block:
  *
  *   source: <absolute filesystem path>   (required; must exist; file, folder, or git repo)
- *   name: <slug, alphanumerics+dashes>   (required; unique across the repo)
  *   description: <one line>              (optional)
+ *
+ * The descriptor file name is the mount name: `external/platform.md` is the
+ * `platform` mount. The name must be alphanumerics + dashes.
  *
  * Mounted bodies live on arbitrary host paths (other repos, /tmp, a remote
  * mount). They are readonly mounts, never repository files, so the context
@@ -26,7 +28,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
 export interface ExternalMount {
-  /** Slug, alphanumerics + dashes, unique across the repo. */
+  /** Mount slug, derived from the descriptor file name. */
   name: string;
   /** One line the agent can read (optional). */
   description?: string;
@@ -137,8 +139,13 @@ export function getExternalMounts(repoRoot: string): ExternalScanResult {
 
     for (const file of entries.sort()) {
       if (!/\.(md|txt)$/.test(file)) continue;
-      const path = join(dir, file);
       const label = `${dirName}/${file}`;
+      const name = file.replace(/\.(md|txt)$/, "");
+      if (!NAME_RE.test(name)) {
+        warnings.push(`skipped external descriptor ${label}: file name must be alphanumerics or dashes`);
+        continue;
+      }
+      const path = join(dir, file);
       let content: string;
       try {
         if (!statSync(path).isFile()) continue;
@@ -148,14 +155,15 @@ export function getExternalMounts(repoRoot: string): ExternalScanResult {
         continue;
       }
       const source = parseLine(content, "source");
-      const name = parseLine(content, "name");
       const description = parseLine(content, "description");
+      const declaredName = parseLine(content, "name");
+      if (declaredName && declaredName !== name) {
+        warnings.push(
+          `external descriptor ${label}: ignoring name: ${declaredName}; the file name ${name} is the mount name`,
+        );
+      }
       if (!source) {
         warnings.push(`skipped external descriptor ${label}: missing source`);
-        continue;
-      }
-      if (!name || !NAME_RE.test(name)) {
-        warnings.push(`skipped external descriptor ${label}: missing or invalid name`);
         continue;
       }
       if (mounts.some((m) => m.name === name)) {
