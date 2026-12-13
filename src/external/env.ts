@@ -9,6 +9,13 @@
  *   source: <absolute filesystem path>   (required; must exist; file, folder, or git repo)
  *   description: <one line>              (optional)
  *
+ * `source` may reference environment variables as `$NAME` or `${NAME}` and a
+ * leading `~` for the home directory. Variables come from the shell or the
+ * repo `.env` file (see `src/env.ts`: `.env` files load from the working
+ * directory up to the filesystem root, plus the machine home `.env`, without
+ * overriding already-exported variables). A descriptor whose variable is
+ * unset is skipped with a warning.
+ *
  * The descriptor file name is the mount name: `external/platform.md` is the
  * `platform` mount. The name must be alphanumerics + dashes.
  *
@@ -26,6 +33,7 @@
  */
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { loadEnvFiles } from "../env.js";
 
 export interface ExternalMount {
   /** Mount slug, derived from the descriptor file name. */
@@ -113,6 +121,33 @@ function parseLine(content: string, key: "source" | "name" | "description"): str
   return undefined;
 }
 
+/**
+ * Expand a leading `~` to the home directory and `$NAME` / `${NAME}`
+ * references from `process.env`. Returns a `{ missing }` result when a
+ * referenced variable (or HOME for `~`) is unset, so the caller can skip the descriptor with a warning
+ * instead of mounting the wrong path.
+ */
+function expandSource(raw: string): { expanded: string } | { missing: string } {
+  let out = raw;
+  if (out === "~" || out.startsWith("~/")) {
+    const home = process.env.HOME ?? process.env.USERPROFILE;
+    if (!home) return { missing: "HOME" };
+    out = home + out.slice(1);
+  }
+  let missing: string | undefined;
+  out = out.replace(/\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))/g, (match, braced, plain) => {
+    const name = (braced ?? plain) as string;
+    const value = process.env[name];
+    if (value === undefined) {
+      missing = name;
+      return match;
+    }
+    return value;
+  });
+  if (missing) return { missing };
+  return { expanded: out };
+}
+
 /** Canonical repo-specific descriptor directory. */
 export const EXTERNAL_DIR = "external";
 
@@ -123,6 +158,11 @@ export const EXTERNAL_DIR = "external";
  * no mounts.
  */
 export function getExternalMounts(repoRoot: string): ExternalScanResult {
+  try {
+    loadEnvFiles(repoRoot);
+  } catch {
+    // Env loading never fails the scan; unset vars warn per descriptor.
+  }
   const mounts: ExternalMount[] = [];
   const warnings: string[] = [];
 
@@ -154,7 +194,7 @@ export function getExternalMounts(repoRoot: string): ExternalScanResult {
         warnings.push(`skipped external descriptor ${label}: unreadable`);
         continue;
       }
-      const source = parseLine(content, "source");
+      const rawSource = parseLine(content, "source");
       const description = parseLine(content, "description");
       const declaredName = parseLine(content, "name");
       if (declaredName && declaredName !== name) {
@@ -162,10 +202,16 @@ export function getExternalMounts(repoRoot: string): ExternalScanResult {
           `external descriptor ${label}: ignoring name: ${declaredName}; the file name ${name} is the mount name`,
         );
       }
-      if (!source) {
+      if (!rawSource) {
         warnings.push(`skipped external descriptor ${label}: missing source`);
         continue;
       }
+      const expanded = expandSource(rawSource);
+      if ("missing" in expanded) {
+        warnings.push(`skipped external descriptor ${label}: source references unset environment variable ${expanded.missing}`);
+        continue;
+      }
+      const source = expanded.expanded;
       if (mounts.some((m) => m.name === name)) {
         warnings.push(`skipped external descriptor ${label}: duplicate name ${name}`);
         continue;
