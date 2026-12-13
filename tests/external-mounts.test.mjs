@@ -132,6 +132,30 @@ describe("getExternalMounts", () => {
     }
   });
 
+  it("expands a source from the repo .env", () => {
+    const root = mkdtempSync(join(tmpdir(), "mc-external-env-"));
+    const varName = `MC_EXT_TEST_${Date.now()}`;
+    try {
+      const target = join(root, "from-env");
+      mkdirSync(target, { recursive: true });
+      writeFileSync(join(root, ".env"), `${varName}=${target}\n`, "utf8");
+      mkdirSync(join(root, "external"));
+      writeFileSync(
+        join(root, "external", "env-mount.md"),
+        `source: $${varName}\ndescription: env\n`,
+        "utf8",
+      );
+
+      const result = getExternalMounts(root);
+      assert.deepEqual(result.warnings, []);
+      assert.equal(result.mounts.length, 1);
+      assert.equal(result.mounts[0].source, target);
+    } finally {
+      delete process.env[varName];
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("accepts a folder mount with a .machine_code tree", () => {
     const root = mkdtempSync(join(tmpdir(), "mc-external-folder-"));
     try {
