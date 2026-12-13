@@ -24,11 +24,12 @@
  * assembler must inline their bodies rather than reference the symbol map.
  * A file source mounts a single readonly file. A directory source mounts a
  * folder. When the directory is a git repo (has a `.git`), the root and
- * remote URL are recorded. Directory mounts are metadata only: they are kept
- * only when a `.machine_code/` tree is present, and no issue scanning or
- * building is done on them.
+ * remote URL are recorded. Directory mounts are readonly regardless of
+ * whether they carry a `.machine_code/` tree; that tree only enables remote
+ * issue authoring for the mount. No issue scanning or building is done on a
+ * mount.
  * The parser returns an ordered list of `{ name, description, source, ... }`,
- * skipping malformed, missing-source, missing-name, or nonexistent-path
+ * skipping malformed, missing-source, invalid-file-name, or nonexistent-path
  * descriptors while surfacing a warning for each skipped one.
  */
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
@@ -51,7 +52,8 @@ export interface ExternalMount {
   gitRoot?: string;
   /** The remote URL of the git repo, when one can be read. */
   remoteUrl?: string;
-  /** True when the directory mount has a `.machine_code/` tree present. */
+  /** True when the directory mount has a `.machine_code/` tree; this enables
+   * remote issue authoring, not the readonly mount itself. */
   machineCodePresent?: boolean;
 }
 
@@ -127,8 +129,23 @@ function parseLine(content: string, key: "source" | "name" | "description"): str
  * referenced variable (or HOME for `~`) is unset, so the caller can skip the descriptor with a warning
  * instead of mounting the wrong path.
  */
+function cleanScalar(raw: string): string {
+  let out = raw.trim();
+  if (
+    (out.startsWith('"') && out.endsWith('"') && out.length >= 2) ||
+    (out.startsWith("'") && out.endsWith("'") && out.length >= 2)
+  ) {
+    out = out.slice(1, -1).trim();
+  }
+  // A ` # comment` is YAML-style inline documentation; a # in a path is
+  // normally not preceded by whitespace.
+  const comment = out.indexOf(" #");
+  if (comment >= 0) out = out.slice(0, comment).trim();
+  return out;
+}
+
 function expandSource(raw: string): { expanded: string } | { missing: string } {
-  let out = raw;
+  let out = cleanScalar(raw);
   if (out === "~" || out.startsWith("~/")) {
     const home = process.env.HOME ?? process.env.USERPROFILE;
     if (!home) return { missing: "HOME" };
@@ -195,8 +212,8 @@ export function getExternalMounts(repoRoot: string): ExternalScanResult {
         continue;
       }
       const rawSource = parseLine(content, "source");
-      const description = parseLine(content, "description");
-      const declaredName = parseLine(content, "name");
+      const description = cleanScalar(parseLine(content, "description") ?? "");
+      const declaredName = cleanScalar(parseLine(content, "name") ?? "");
       if (declaredName && declaredName !== name) {
         warnings.push(
           `external descriptor ${label}: ignoring name: ${declaredName}; the file name ${name} is the mount name`,
@@ -220,7 +237,9 @@ export function getExternalMounts(repoRoot: string): ExternalScanResult {
       // reported. It must be absolute and exist at run time; a file or a
       // directory are both accepted.
       if (!isAbsolute(source)) {
-        warnings.push(`skipped external descriptor ${label}: source is not absolute`);
+        warnings.push(
+          `skipped external descriptor ${label}: source is not absolute (${JSON.stringify(source)}); use an absolute path, ~/..., or $NAME`,
+        );
         continue;
       }
       let resolved: string;
@@ -240,19 +259,14 @@ export function getExternalMounts(repoRoot: string): ExternalScanResult {
         mounts.push({ name, source: resolved, ...(description ? { description } : {}) });
         continue;
       }
-      // Directory source: a folder or git repo. Detect `.git` presence and
-      // record root + remote URL. These are metadata only: keep the mount only
-      // when a `.machine_code/` tree is present. No issue scanning or building.
-      if (!existsSync(join(resolved, ".machine_code"))) {
-        warnings.push(`skipped external descriptor ${label}: directory source has no .machine_code tree`);
-        continue;
-      }
+      // Directory source: a folder or git repo. Readonly regardless of
+      // `.machine_code`; that tree only enables remote issue authoring later.
       const gitConfig = gitConfigPath(resolved);
       const machineMount: ExternalMount = {
         name,
         source: resolved,
         isFolder: true,
-        machineCodePresent: true,
+        machineCodePresent: existsSync(join(resolved, ".machine_code")),
         ...(gitConfig ? { gitRoot: resolved, remoteUrl: readRemoteUrl(gitConfig) } : {}),
         ...(description ? { description } : {}),
       };

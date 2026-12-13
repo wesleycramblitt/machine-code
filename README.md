@@ -515,9 +515,10 @@ name (`external/platform.md` is `platform`). The file carries `source:` (an
 unquoted absolute path) and optional `description:`. The `---` delimiters some
 older descriptors use are optional; only the first `source:` and
 `description:` lines are read. A file source mounts one file; a directory
-source becomes a readable folder mount when it contains a `.machine_code/`
-tree. The **External** composer subtab lists those mounts; press `space` to
-include one in the run.
+source becomes a readable read-only folder mount. A mounted repo that also
+has a `.machine_code/` tree allows remote issue authoring; the mount itself
+does not require one. The **External** composer subtab lists those mounts;
+press `space` to include one in the run.
 
 ### Model availability
 

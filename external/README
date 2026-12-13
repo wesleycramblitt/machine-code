@@ -11,14 +11,13 @@ description: one line the agent can read
 - `source` is required and must be an absolute path that exists when a run
   starts. It may reference environment variables as `$NAME` or `${NAME}`
   and a leading `~` for the home directory, e.g. `source: $WORKSTATION_REPOS/platform`
-  or `source: ${MONOREPO_ROOT}/libs/ui`. Variables come from the shell or the
-  repo `.env` file (see below). A descriptor whose variable is unset is
-  skipped with a warning.
+  or `source: ~/repos/platform`. Surrounding quotes are accepted. Variables
+  come from the shell or the repo `.env` file (see below). A descriptor whose
+  variable is unset is skipped with a warning.
 - `description` is optional.
 - The `---` delimiters some older descriptors use are optional. The parser
   reads the first `source:` and first `description:` lines; a `name:` line is
-  ignored. Keep `source:` unquoted so environment expansion sees the raw
-  value.
+  ignored.
 - Register machine-specific paths in the repo-root `.env` file (loaded by
   `src/env.ts` from the working directory up to the filesystem root, plus the
   machine home `.env`, without overriding already-exported variables):
@@ -26,8 +25,10 @@ description: one line the agent can read
   defines its own values.
 - The file name must be alphanumerics or dashes. Do not add a `name:` line; the
   file name is the name.
-- A file source mounts one file. A folder source mounts the whole tree and is
-  accepted only when the folder also contains a `.machine_code/` directory.
+- A file source mounts one file. A folder source mounts the whole tree
+  read-only. A mounted repo that also has a `.machine_code/` directory allows
+  an architect to create/update issues there; without it the mount stays
+  read-only.
 - These mounts are readonly. The one exception is a mounted git repo's own
   `.machine_code/issues/` tree, which an architect may author remotely.
 

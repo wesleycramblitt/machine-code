@@ -88,6 +88,50 @@ describe("getExternalMounts", () => {
     }
   });
 
+  it("accepts a readonly folder without .machine_code", () => {
+    const root = mkdtempSync(join(tmpdir(), "mc-external-plain-folder-"));
+    try {
+      const source = join(root, "plain-folder");
+      mkdirSync(source, { recursive: true });
+      mkdirSync(join(root, "external"));
+      writeFileSync(join(root, "external", "plain.md"), descriptor(source), "utf8");
+
+      const result = getExternalMounts(root);
+      assert.deepEqual(result.warnings, []);
+      assert.equal(result.mounts.length, 1);
+      assert.equal(result.mounts[0].isFolder, true);
+      assert.equal(result.mounts[0].machineCodePresent, false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("expands a quoted tilde source", () => {
+    const home = process.env.HOME;
+    assert.ok(home);
+    const name = `mc-tilde-${Date.now()}`;
+    const target = join(home, name);
+    const root = mkdtempSync(join(tmpdir(), "mc-external-tilde-"));
+    try {
+      mkdirSync(target, { recursive: true });
+      mkdirSync(join(root, "external"));
+      writeFileSync(
+        join(root, "external", "tilde.md"),
+        `source: "~/${name}"\ndescription: tilde\n`,
+        "utf8",
+      );
+
+      const result = getExternalMounts(root);
+      assert.deepEqual(result.warnings, []);
+      assert.equal(result.mounts.length, 1);
+      assert.equal(result.mounts[0].source, target);
+      assert.equal(result.mounts[0].isFolder, true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true });
+    }
+  });
+
   it("accepts a folder mount with a .machine_code tree", () => {
     const root = mkdtempSync(join(tmpdir(), "mc-external-folder-"));
     try {
