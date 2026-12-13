@@ -673,15 +673,41 @@ export interface NewIssueInput {
 }
 
 const SCRIPT_EXTS = [".sh", ".bash", ".py", ".js", ".mjs", ".cjs"];
+const MAKEFILE_NAMES = ["Makefile", "makefile", "GNUmakefile"];
 
-/** Repo scripts are `scripts/<name>.sh` (or similar); `script:test` gates verified runs. */
-export function hasRepoScript(layout: Layout, name: string): boolean {
-  for (const dir of [join(layout.repoRoot, "scripts"), join(layout.repoDir, "scripts")]) {
-    for (const ext of SCRIPT_EXTS) {
-      if (existsSync(join(dir, `${name}${ext}`))) return true;
+/** A Makefile target is the same gate surface as a scripts/<name> file. */
+function hasMakeTarget(root: string, name: string): boolean {
+  for (const file of MAKEFILE_NAMES) {
+    try {
+      const text = readFileSync(join(root, file), "utf8");
+      if (new RegExp(`^${name}\\s*:`, "m").test(text)) return true;
+    } catch {
+      // No readable Makefile.
     }
   }
   return false;
+}
+
+/** A package.json script is a runnable gate too (e.g. npm test). */
+function hasPackageScript(root: string, name: string): boolean {
+  try {
+    const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
+      scripts?: Record<string, unknown>;
+    };
+    const command = pkg.scripts?.[name];
+    return typeof command === "string" && command.trim().length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/** Repo scripts are `scripts/<name>.sh` (or similar), a Makefile target, or a
+ * package.json script; `script:test` gates verified runs. */
+export function hasRepoScript(layout: Layout, name: string): boolean {
+  return (
+    hasRepoScriptIn(layout.repoRoot, name) ||
+    hasRepoScriptIn(layout.repoDir, name)
+  );
 }
 
 /** Issues live under .machine_code/issues/ and must never enter git history.
@@ -713,7 +739,7 @@ function hasRepoScriptIn(root: string, name: string): boolean {
   for (const ext of SCRIPT_EXTS) {
     if (existsSync(join(root, "scripts", `${name}${ext}`))) return true;
   }
-  return false;
+  return hasMakeTarget(root, name) || hasPackageScript(root, name);
 }
 
 /**

@@ -309,6 +309,51 @@ export function stripTrailingPrompt(messages: AgentMessage[], request: string): 
   return end === messages.length ? messages : messages.slice(0, end);
 }
 
+/**
+ * Canonical inspect arguments for repeat detection and evidence handles.
+ * The tool cleans empty/zero fields and ignores the legacy `target`/`name`
+ * when a query is present. Using the same canonical shape here means the same
+ * semantic read is recognized even when the model labels it with a different
+ * legacy mode (the pfv3 `resolveExternalRead` case).
+ */
+function canonicalInspectParams(args: Record<string, unknown>): Record<string, unknown> {
+  const query = typeof args.query === "string" ? args.query : "";
+  if (!query.trim()) return args;
+  const out: Record<string, unknown> = { query };
+  for (const key of ["path", "detail", "symbol"] as const) {
+    const value = args[key];
+    if (typeof value === "string" && value.trim() !== "") out[key] = value;
+  }
+  for (const key of ["offset", "limit", "around"] as const) {
+    const value = args[key];
+    if (typeof value === "number" && value >= 1) out[key] = value;
+  }
+  if (args.regex === true) out.regex = true;
+  return out;
+}
+
+/** Stable key for an identical failed tool call. */
+export function failedToolCallKey(tool: string, args: unknown): string {
+  if (tool === "inspect" && args && typeof args === "object" && !Array.isArray(args)) {
+    return `${tool}:${JSON.stringify(canonicalInspectParams(args as Record<string, unknown>))}`;
+  }
+  return `${tool}:${JSON.stringify(args ?? null)}`;
+}
+
+/** Best-effort text of a tool result, for the repeated-call warning. */
+function toolResultText(result: unknown): string {
+  if (typeof result === "string") return result;
+  const textFrom = (value: unknown): string => {
+    if (!value || typeof value !== "object") return "";
+    if (Array.isArray(value)) return value.map(textFrom).filter(Boolean).join(" ");
+    if ("text" in value) return String((value as { text?: unknown }).text ?? "");
+    if ("content" in value) return textFrom((value as { content?: unknown }).content);
+    return "";
+  };
+  const text = textFrom(result).trim();
+  return text || JSON.stringify(result ?? "");
+}
+
 export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
   const { recorder } = input;
   const maxTurns =
@@ -675,6 +720,9 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
    * are intercepted by name instead of being mistaken for progress. */
   const inspectCounts = new Map<string, number>();
   let repeatReadWarning: string | null = null;
+  /** Identical failed tool calls this run; a resend must change its args. */
+  const failedCallCounts = new Map<string, number>();
+  let failedCallWarning: string | null = null;
   /** One-shot correction after a role calls a tool it does not have. */
   let unavailableToolWarning: string | null = null;
   /** Consecutive text-only turns (no tool calls, no finish) on a run that
@@ -738,6 +786,10 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
     if (repeatReadWarning) {
       additions.push(repeatReadWarning);
       repeatReadWarning = null;
+    }
+    if (failedCallWarning) {
+      additions.push(failedCallWarning);
+      failedCallWarning = null;
     }
     if (unavailableToolWarning) {
       additions.push(unavailableToolWarning);
@@ -1056,6 +1108,9 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
     let unavailableToolHalt = false;
     let unavailableToolErrors = 0;
     const unavailableToolNames = new Set<string>();
+    /** The model resent the same failing tool call with identical arguments. */
+    let failedCallHalt = false;
+    let failedCallHaltTool = "";
 
     /** Tool contract health: enough failures with no work is not "completed". */
     let toolErrors = 0;
@@ -1886,15 +1941,19 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
             }
             for (const block of turnCalls) {
               if (block.type !== "toolCall" || block.name !== "inspect") continue;
-              const args = (block.arguments ?? {}) as Record<string, unknown>;
-              const key = JSON.stringify(args);
+              const rawArgs = (block.arguments ?? {}) as Record<string, unknown>;
+              const canonicalArgs = canonicalInspectParams(rawArgs);
+              // Count semantic reads canonically (the same symbol through
+              // different legacy targets is one read), but use the raw params
+              // for the evidence handle the state block actually renders.
+              const key = JSON.stringify(canonicalArgs);
               const count = (inspectCounts.get(key) ?? 0) + 1;
               inspectCounts.set(key, count);
               if (count >= 3 && count % 3 === 0) {
-                const handle = evidenceHandle({ tool: "inspect", params: args });
-                const label = String(args.query ?? key).slice(0, 80);
+                const handle = evidenceHandle({ tool: "inspect", params: rawArgs });
+                const label = String(rawArgs.query ?? canonicalArgs.query ?? key).slice(0, 80);
                 repeatReadWarning = repeatReadNudge(count, label, handle, input.agent.loop);
-                recorder.event("repeat_read_nudge", { count, handle, args });
+                recorder.event("repeat_read_nudge", { count, handle, args: canonicalArgs });
               }
             }
             const usage = message.usage ?? zeroUsage;
@@ -2114,10 +2173,10 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
             // A role calling a tool it was never given is a contract error,
             // not an ordinary failure. Correct it once; a repeat is a hard
             // stop so a weak model cannot loop on "Tool X not found".
-            const resultText = JSON.stringify(event.result ?? "");
+            const errorText = toolResultText(event.result);
             const unavailable =
               /Tool [A-Za-z0-9:_-]+ not found|this role does not have it|is a tool, but this role does not have it/i.test(
-                resultText,
+                errorText,
               );
             if (unavailable) {
               unavailableToolErrors += 1;
@@ -2139,6 +2198,36 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
                 });
                 agent?.abort();
               }
+            }
+            // A failed call is not progress, and a byte-identical resend is
+            // never the fix. Warn once, then stop before the model burns the
+            // budget repeating the same rejected arguments.
+            const failedArgs = pendingToolArgs.get(event.toolCallId);
+            const failedKey = failedToolCallKey(event.toolName, failedArgs);
+            const failedCount = (failedCallCounts.get(failedKey) ?? 0) + 1;
+            failedCallCounts.set(failedKey, failedCount);
+            // Repeat failures count across the run; the tool already gave the
+            // model the exact error text.
+            if (failedCount >= 2) {
+              const errorExcerpt = errorText.replace(/\s+/g, " ").slice(0, 240);
+              failedCallWarning =
+                `You already sent this exact ${event.toolName} call and it failed: ${errorExcerpt}. ` +
+                `Change the arguments. Do not resend byte-identical input.`;
+              recorder.event("repeat_failed_call", {
+                tool: event.toolName,
+                count: failedCount,
+                args: capJson(failedArgs),
+                error: errorExcerpt,
+              });
+            }
+            if (failedCount >= 3) {
+              failedCallHalt = true;
+              failedCallHaltTool = event.toolName;
+              recorder.event("repeat_failed_call_cap", {
+                tool: event.toolName,
+                count: failedCount,
+              });
+              agent?.abort();
             }
           } else {
             successfulToolCalls.add(event.toolCallId);
@@ -2356,6 +2445,9 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
       } else if (unavailableToolHalt) {
         status = "blocked";
         error = `model called tools this role does not have (${[...unavailableToolNames].join(", ")}); stopped after ${unavailableToolErrors} attempts`;
+      } else if (failedCallHalt) {
+        status = "blocked";
+        error = `model repeated an identical failed ${failedCallHaltTool} call; stopped`;
       } else if (idleCapHit) {
         status = "blocked";
         error = `no material progress for ${idleStreak} turns; stopped to prevent a runaway`;

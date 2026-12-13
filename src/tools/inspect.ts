@@ -33,7 +33,8 @@ const InspectParams = Type.Object({
     description: "What to find: file path, path:start[-end], symbol name, or free keywords. Required unless legacy target/name/path is used.",
   })),
   target: Type.Optional(Type.String({
-    description: "Legacy: symbol | file | directory | references. Translated to query automatically; prefer query.",
+    description:
+      "Legacy mode hint: symbol | file | directory. Ignored when query is present; prefer query/symbol/path. There is no reference-store search here.",
   })),
   name: Type.Optional(Type.String({ description: "Legacy symbol name (translated to query)." })),
   path: Type.Optional(Type.String({ description: "Scope to a directory/file, or the file to read when query names a symbol." })),
@@ -85,7 +86,7 @@ function legacyToQuery(params: Params): Params {
   const target = (params.target ?? "").trim();
   const name = (params.name ?? "").trim();
   const path = (params.path ?? "").trim();
-  if ((target === "symbol" || target === "references") && name) {
+  if (target === "symbol" && name) {
     return { ...params, query: name, path: undefined };
   }
   if ((target === "file" || target === "directory") && path) {
@@ -319,6 +320,11 @@ export function inspectTool(ctx: ToolContext): AgentTool<typeof InspectParams> {
     prepareArguments: (args) => legacyToQuery(cleanInspectArgs(args as Record<string, unknown>) as Params) as Static<typeof InspectParams>,
     async execute(_id, raw: Static<typeof InspectParams>) {
       const params = legacyToQuery(cleanInspectArgs(raw as Record<string, unknown>) as Params);
+      if ((params.target ?? "").trim() === "references") {
+        return fail(
+          "inspect does not search the reference store. Use `command {action:'run', name:'reference:find', args:{query}}` for references, or pass a file path/symbol to inspect.",
+        );
+      }
       const query = (params.query ?? "").trim();
       if (!query) {
         return fail(

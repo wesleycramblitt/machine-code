@@ -404,9 +404,10 @@ machine_code delete <slug>
 - `approve <slug>` merges the branch, moves the issue to `done/`, and commits
   the planning write on main.
 
-An issue file is plain markdown whose text is the prompt. Nothing else is
-required — a file with a single sentence is a valid issue. Optional `key:
-value` header lines at the very top set metadata (`priority`, `review`,
+An issue file is plain markdown whose text is the prompt. An **idea** can be
+a single sentence; a **feature/bug** created through `issue:create` must name
+its `files:`, `keywords:`, and `acceptance:`. Optional `key: value` header
+lines at the very top set metadata (`priority`, `review`, `files`, `keywords`,
 `tags`, `depends`, `acceptance`, `verification`, `todo`), followed by a blank
 line. `todo:` is a multi-line checklist: indented `- [ ]` / `- [x]` lines
 immediately follow it and belong to the header:
@@ -414,6 +415,8 @@ immediately follow it and belong to the header:
 ```markdown
 priority: high
 tags: tui
+files: src/tui.ts
+keywords: timeline, run details
 acceptance: script:build
 todo:
   - [ ] Locate the change

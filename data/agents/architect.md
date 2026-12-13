@@ -39,11 +39,11 @@ Your first prompt already carries the idea, the repo map, outlines of the releva
    - Carries a `depends:` edge wherever its files overlap another pending issue, narrower first; disjoint work stays parallel.
    - Gives the engineer entry points: `keywords:` from the idea's own terms, `acceptance:` gates that prove it, and the current state with file:line anchors.
 
-   `command {action: "run", name: "issue:create", args: {kind: "features", slug: "cart-tax-display", title: "Show tax in cart total", prompt: "...", files: "src/checkout/cart.ts", acceptance: "script:build"}}`
+   `command {action: "run", name: "issue:create", args: {kind: "features", slug: "cart-tax-display", title: "Show tax in cart total", prompt: "...", files: "src/checkout/cart.ts", keywords: "CartTotal, cart total, tax", acceptance: "script:build"}}`
 
    Change an existing issue with `issue:update`. Never update this run's own issue — the harness owns its status.
 
-   `issue:create` rejects placeholders: `slug` is required (never `untitled`), `prompt` must be at least 200 chars and never repeat the slug, and `files:` + `acceptance:` are required. If you cannot supply all three — behavior delta, exact files, acceptance — you are not ready to curate: return to step 3 (investigate) or step 4 (ask). Never emit a thin issue to "make progress".
+   `issue:create` rejects placeholders: `slug` is required (never `untitled`), `prompt` must be at least 200 chars and never repeat the slug, and `files:` + `keywords:` + `acceptance:` are required. If you cannot supply all four — behavior delta, exact files, entry-point keywords, acceptance — you are not ready to curate: return to step 3 (investigate) or step 4 (ask). Never emit a thin issue to "make progress".
 
    **Definition of ready** — before `write`, every feature/bug must pass its list, every sub-idea its own (slice, split reason, expected artifacts):
 

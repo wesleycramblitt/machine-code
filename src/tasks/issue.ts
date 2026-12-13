@@ -116,6 +116,19 @@ export function unmetDepends(layout: Layout, issue: Issue): string[] {
   );
 }
 
+/** Depends slugs that are satisfied (`done`, or a researched idea). */
+export function satisfiedDepends(layout: Layout, issue: Issue): Issue[] {
+  const bySlug = new Map(listIssues(layout).map((candidate) => [candidate.slug, candidate]));
+  return issue.depends
+    .filter((dep) => dep !== issue.slug && !isExternalDep(dep))
+    .map((dep) => bySlug.get(dep))
+    .filter(
+      (candidate): candidate is Issue =>
+        candidate !== undefined &&
+        (candidate.status === "done" || (candidate.kind === "ideas" && candidate.status === "researched")),
+    );
+}
+
 /** Depends slugs that do not name any issue (typo, rename, deletion). */
 export function unknownDepends(layout: Layout, issue: Issue): string[] {
   const known = new Set(listIssues(layout).map((candidate) => candidate.slug));

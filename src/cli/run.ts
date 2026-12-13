@@ -29,7 +29,7 @@ import { loadTranscript, repairResumeTail } from "../state/transcript.js";
 import { ENGINEER_WORK_STATUSES, appendIssueGateFailure, ensureIssueVerification, findIssue, gateFailureAttempts, kindTag, moveIssue, writeIssue } from "../plan/issues.js";
 import { suggestHints, suggestionText, withKeywordTerms } from "../map/suggest.js";
 import { defaultSkillsFor, skillMetas } from "../context/references.js";
-import { issueToTaskPacket, unmetDepends, unknownDepends, activeFileConflicts } from "../tasks/issue.js";
+import { issueToTaskPacket, unmetDepends, unknownDepends, satisfiedDepends, activeFileConflicts } from "../tasks/issue.js";
 import { abortMergeIfInProgress, ensureCommitted, mergeBranchIntoMain } from "../tasks/merge.js";
 import { slugify } from "../plan/slug.js";
 import { runProc } from "../proc.js";
@@ -392,6 +392,15 @@ export async function cmdRun(argv: string[]): Promise<number> {
       contextInclude.references = [...new Set([...(contextInclude.references ?? []), ...attachedIssue.references])];
     }
   }
+  // A feature's satisfied dependencies are part of its contract. Seed their
+  // issue bodies as background and their changed files as evidence so the
+  // engineer does not rediscover the dependency's symbols and call sites.
+  // Only build issues get this; an idea's dependency chain is research, not
+  // an implementation contract.
+  const dependencyRefs: string[] =
+    attachedIssue && (attachedIssue.kind === "features" || attachedIssue.kind === "bugs")
+      ? satisfiedDepends(l, attachedIssue).map((dep) => dep.rel)
+      : [];
   // Suggestions are context files. Small ones inline whole into the run's
   // file set (and become seeded symbol-map entries with outlines); everything
   // else stays on demand — one inspect call runs the same ranker and returns
@@ -927,11 +936,15 @@ export async function cmdRun(argv: string[]): Promise<number> {
   // diff; the bytes live in the worktree and the file list below seeds the
   // symbol map. Without a commit, fall back to the issue's files: header.
   let depFiles: string[] = [];
-  if ((contextInclude?.issues?.length ?? 0) > 0) {
+  // Explicit references plus the satisfied `depends:` issues. Dependencies
+  // come last so the run's own issue stays the first context block; the
+  // reference framing keeps them unmistakably background.
+  const referenceIssues = [...new Set([...(contextInclude?.issues ?? []), ...dependencyRefs])];
+  if (referenceIssues.length > 0) {
     try {
       const refs: string[] = [];
       const files: string[] = [];
-      for (const ref of contextInclude?.issues ?? []) {
+      for (const ref of referenceIssues) {
         const depIssue = findIssue(l, ref.split("/").pop()?.replace(/\.md$/, "") ?? ref);
         if (!depIssue || depIssue.slug === itemSlug) continue;
         // Only finished issues become Reference blocks: the composer only

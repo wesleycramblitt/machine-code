@@ -198,6 +198,11 @@ export const issueCurationVerifyCommand: CommandSpec = {
         if (changed.acceptance.length === 0 && changed.verify.length === 0) {
           quality.push(`${changed.rel}: missing acceptance: — name the gate that proves it (e.g. script:build)`);
         }
+        if (changed.keywords.length === 0) {
+          quality.push(
+            `${changed.rel}: missing keywords: — name the exact symbols, UI strings, or commands the engineer should search for`,
+          );
+        }
       }
       // A `depends:` cycle is a permanent dispatch deadlock: no member can
       // ever be ready. Catch it here — where the architect can still remove

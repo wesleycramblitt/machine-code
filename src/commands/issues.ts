@@ -412,6 +412,15 @@ export function issueCommands(root: string): CommandSpec[] {
           if (!acceptance || acceptance.length === 0) {
             return { text: `issue:create requires acceptance for ${kind} (e.g. acceptance: "script:build"); name the gate that proves it`, isError: true };
           }
+          const keywords = asList(args.keywords);
+          if (!keywords || keywords.length === 0) {
+            return {
+              text:
+                `issue:create requires keywords for ${kind} — exact symbols, UI strings, or commands the engineer should search for ` +
+                `(e.g. keywords: "resolveExternalRead, allowlistUnderMount, getExternalMounts")`,
+              isError: true,
+            };
+          }
         }
         try {
           const payload = {

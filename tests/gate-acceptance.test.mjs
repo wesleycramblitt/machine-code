@@ -10,7 +10,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -22,7 +22,9 @@ import {
   normalizeAcceptance,
   cyclicDepends,
   findIssue,
+  hasRepoScript,
 } from "../dist/plan/issues.js";
+import { issueCurationVerifyCommand } from "../dist/commands/issue-curation.js";
 import { issueToTaskPacket } from "../dist/tasks/issue.js";
 import { resolveGates } from "../dist/verify.js";
 import { layout } from "../dist/paths.js";
@@ -272,6 +274,55 @@ describe("resolveGates", () => {
     assert.deepEqual(resolveGates(packet), [
       { command: "make:build", args: {}, required: true },
     ]);
+  });
+});
+
+describe("hasRepoScript", () => {
+  it("recognizes scripts, Makefile targets, and package scripts", () => {
+    const root = mkdtempSync(join(tmpdir(), "mc-repo-script-"));
+    try {
+      assert.equal(hasRepoScript(layout(root), "test"), false);
+      writeFileSync(join(root, "Makefile"), "test:\n\t@echo ok\n", "utf8");
+      assert.equal(hasRepoScript(layout(root), "test"), true);
+
+      const pkgRoot = mkdtempSync(join(tmpdir(), "mc-repo-script-"));
+      try {
+        writeFileSync(join(pkgRoot, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }), "utf8");
+        assert.equal(hasRepoScript(layout(pkgRoot), "test"), true);
+      } finally {
+        rmSync(pkgRoot, { recursive: true, force: true });
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("issue-curation:verify quality", () => {
+  it("rejects a changed feature without keywords and passes after they are added", async () => {
+    const { root, l } = repo();
+    const runDir = mkdtempSync(join(tmpdir(), "mc-gate-run-"));
+    try {
+      const issue = writeIssue(l, {
+        kind: "features",
+        slug: "thin-feature",
+        prompt: "x".repeat(240),
+        files: ["src/a.ts"],
+        acceptance: ["script:build"],
+      });
+      writeFileSync(join(runDir, "issues-changed.json"), JSON.stringify([issue.rel]), "utf8");
+      const ctx = { root, repoRoot: root, runDir };
+      const missing = await issueCurationVerifyCommand.handler({}, ctx);
+      assert.equal(missing.isError, true);
+      assert.match(missing.text, /missing keywords/);
+
+      updateIssueContents(l, "thin-feature", { prompt: issue.body, keywords: ["CartTotal"] });
+      const passed = await issueCurationVerifyCommand.handler({}, ctx);
+      assert.equal(passed.isError, false);
+    } finally {
+      rmSync(runDir, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

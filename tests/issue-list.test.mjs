@@ -67,4 +67,40 @@ describe("issue:list filter validation", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it("requires keywords on a new feature", async () => {
+    const { ctx, root } = makeRoot();
+    const create = issueCommands(root).find((c) => c.name === "issue:create");
+    assert.ok(create);
+    try {
+      const missing = await create.handler(
+        {
+          kind: "features",
+          slug: "no-keywords",
+          prompt: "x".repeat(240),
+          files: "src/a.ts",
+          acceptance: "script:build",
+        },
+        ctx,
+      );
+      assert.equal(missing.isError, true);
+      assert.match(missing.text, /requires keywords/);
+
+      const created = await create.handler(
+        {
+          kind: "features",
+          slug: "with-keywords",
+          prompt: "x".repeat(240),
+          files: "src/a.ts",
+          keywords: "CartTotal, cart total, tax",
+          acceptance: "script:build",
+        },
+        ctx,
+      );
+      assert.equal(created.isError, false);
+      assert.match(created.text, /created .*with-keywords/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
