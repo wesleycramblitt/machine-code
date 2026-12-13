@@ -50,7 +50,7 @@ describe("getExternalMounts", () => {
       const result = getExternalMounts(root);
       assert.equal(result.mounts.length, 1);
       assert.equal(result.mounts[0].name, "platform");
-      assert.ok(result.warnings.some((warning) => /ignoring name: old-name/.test(warning)));
+      assert.ok(result.warnings.some((warning) => /name ignored \(old-name\)/.test(warning)));
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -66,7 +66,7 @@ describe("getExternalMounts", () => {
 
       const result = getExternalMounts(root);
       assert.deepEqual(result.mounts, []);
-      assert.ok(result.warnings.some((warning) => /file name must be alphanumerics or dashes/.test(warning)));
+      assert.ok(result.warnings.some((warning) => /bad mount name/.test(warning)));
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -152,6 +152,22 @@ describe("getExternalMounts", () => {
       assert.equal(result.mounts[0].source, target);
     } finally {
       delete process.env[varName];
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("reports a relative source with a short message", () => {
+    const root = mkdtempSync(join(tmpdir(), "mc-external-relative-"));
+    try {
+      mkdirSync(join(root, "external"));
+      writeFileSync(join(root, "external", "rel.md"), "source: relative/path\n", "utf8");
+
+      const result = getExternalMounts(root);
+      assert.equal(result.mounts.length, 0);
+      assert.ok(
+        result.warnings.some((warning) => /source not absolute \(relative\/path\)/.test(warning)),
+      );
+    } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });

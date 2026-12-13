@@ -34,6 +34,7 @@
  */
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { homedir } from "node:os";
 import { loadEnvFiles } from "../env.js";
 
 export interface ExternalMount {
@@ -147,7 +148,14 @@ function cleanScalar(raw: string): string {
 function expandSource(raw: string): { expanded: string } | { missing: string } {
   let out = cleanScalar(raw);
   if (out === "~" || out.startsWith("~/")) {
-    const home = process.env.HOME ?? process.env.USERPROFILE;
+    let home = process.env.HOME ?? process.env.USERPROFILE;
+    if (!home) {
+      try {
+        home = homedir();
+      } catch {
+        home = undefined;
+      }
+    }
     if (!home) return { missing: "HOME" };
     out = home + out.slice(1);
   }
@@ -199,7 +207,7 @@ export function getExternalMounts(repoRoot: string): ExternalScanResult {
       const label = `${dirName}/${file}`;
       const name = file.replace(/\.(md|txt)$/, "");
       if (!NAME_RE.test(name)) {
-        warnings.push(`skipped external descriptor ${label}: file name must be alphanumerics or dashes`);
+        warnings.push(`${label}: bad mount name`);
         continue;
       }
       const path = join(dir, file);
@@ -208,38 +216,35 @@ export function getExternalMounts(repoRoot: string): ExternalScanResult {
         if (!statSync(path).isFile()) continue;
         content = readFileSync(path, "utf8");
       } catch {
-        warnings.push(`skipped external descriptor ${label}: unreadable`);
+        warnings.push(`${label}: unreadable`);
         continue;
       }
       const rawSource = parseLine(content, "source");
       const description = cleanScalar(parseLine(content, "description") ?? "");
       const declaredName = cleanScalar(parseLine(content, "name") ?? "");
       if (declaredName && declaredName !== name) {
-        warnings.push(
-          `external descriptor ${label}: ignoring name: ${declaredName}; the file name ${name} is the mount name`,
-        );
+        warnings.push(`${label}: name ignored (${declaredName})`);
       }
       if (!rawSource) {
-        warnings.push(`skipped external descriptor ${label}: missing source`);
+        warnings.push(`${label}: missing source`);
         continue;
       }
       const expanded = expandSource(rawSource);
       if ("missing" in expanded) {
-        warnings.push(`skipped external descriptor ${label}: source references unset environment variable ${expanded.missing}`);
+        warnings.push(`${label}: unset $${expanded.missing}`);
         continue;
       }
       const source = expanded.expanded;
       if (mounts.some((m) => m.name === name)) {
-        warnings.push(`skipped external descriptor ${label}: duplicate name ${name}`);
+        warnings.push(`${label}: duplicate mount name`);
         continue;
       }
       // Resolve with realpath so the mounted target's canonical path is
       // reported. It must be absolute and exist at run time; a file or a
       // directory are both accepted.
       if (!isAbsolute(source)) {
-        warnings.push(
-          `skipped external descriptor ${label}: source is not absolute (${JSON.stringify(source)}); use an absolute path, ~/..., or $NAME`,
-        );
+        const shown = source.length > 60 ? `${source.slice(0, 60)}…` : source;
+        warnings.push(`${label}: source not absolute (${shown})`);
         continue;
       }
       let resolved: string;
@@ -247,12 +252,12 @@ export function getExternalMounts(repoRoot: string): ExternalScanResult {
       try {
         resolved = resolve(source);
         if (!existsSync(resolved)) {
-          warnings.push(`skipped external descriptor ${label}: source does not exist`);
+          warnings.push(`${label}: source does not exist`);
           continue;
         }
         isDirectory = statSync(resolved).isDirectory();
       } catch {
-        warnings.push(`skipped external descriptor ${label}: source is unreadable`);
+        warnings.push(`${label}: source unreadable`);
         continue;
       }
       if (!isDirectory) {
