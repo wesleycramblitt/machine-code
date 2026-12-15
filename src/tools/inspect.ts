@@ -47,6 +47,9 @@ const InspectParams = Type.Object({
   limit: Type.Optional(Type.Number({ description: "Max lines of a file slice. Omit for the per-call cap." })),
   around: Type.Optional(Type.Number({ description: "1-based line to center a ~40-line window on." })),
   regex: Type.Optional(Type.Boolean({ description: "Treat query as a raw regex over file contents (grep semantics)." })),
+  glob: Type.Optional(Type.String({
+    description: "Content-search filter: only files matching this glob (e.g. *.java, Workspace/java/**). Use it before a repo-wide regex.",
+  })),
 });
 
 type Params = Static<typeof InspectParams>;
@@ -67,6 +70,7 @@ function cleanInspectArgs(args: Record<string, unknown>): Record<string, unknown
   if (typeof out.target === "string" && out.target.trim() === "") { delete out.target; changed = true; }
   if (typeof out.symbol === "string" && out.symbol.trim() === "") { delete out.symbol; changed = true; }
   if (typeof out.detail === "string" && out.detail.trim() === "") { delete out.detail; changed = true; }
+  if (typeof out.glob === "string" && out.glob.trim() === "") { delete out.glob; changed = true; }
   // Weak models zero-fill every numeric field. Lines are 1-based and a
   // zero-line page is never what a read wants, so non-positive paging
   // values mean "no paging" — drop them. Without this, a bare file read
@@ -313,6 +317,151 @@ function fuzzyFiles(map: RepoMap, query: string, scope?: string): SuggestedFile[
 }
 
 const FIND_BYTES_CAP = 128 * 1024;
+/** Above this, a regex result becomes a scoped summary instead of a dump. */
+const REGEX_SUMMARY_CHARS = 32_000;
+const REGEX_SAMPLE_CHARS = 12_000;
+
+function fileExtension(file: string): string {
+  const base = file.slice(file.lastIndexOf("/") + 1);
+  const dot = base.lastIndexOf(".");
+  return dot > 0 ? base.slice(dot) : "(no ext)";
+}
+
+/** Extensions that are source code, not docs or generated data. */
+const SOURCE_EXTS = new Set([
+  ".c", ".cc", ".clj", ".cpp", ".cs", ".cxx", ".dart", ".elm", ".erl", ".ex", ".exs",
+  ".f", ".f90", ".for", ".fs", ".fsx", ".go", ".groovy", ".gs", ".h", ".hh", ".hpp",
+  ".hs", ".java", ".jl", ".js", ".jsx", ".kt", ".kts", ".lua", ".m", ".ml", ".mm",
+  ".mjs", ".cjs", ".nim", ".php", ".pl", ".ps1", ".py", ".r", ".rb", ".rs", ".scala",
+  ".sh", ".bash", ".sql", ".swift", ".ts", ".tsx", ".vb", ".zig",
+]);
+
+/** Common top-level container directories; the useful area is their child. */
+const CONTAINER_DIRS = new Set([
+  "Workspace", "workspace", "src", "apps", "packages", "modules", "libs", "lib", "services",
+]);
+
+function fileArea(file: string): string {
+  const parts = file.split("/");
+  return CONTAINER_DIRS.has(parts[0] ?? "") && parts.length >= 2
+    ? `${parts[0]}/${parts[1]}`
+    : (parts[0] ?? ".");
+}
+
+/** The language the project is mostly written in, from the repo map. Used to
+ * prefer a code glob over API-doc noise when a search is too broad. */
+function dominantSourceExtension(files: ReadonlyArray<{ path: string }>): string | undefined {
+  const counts = new Map<string, number>();
+  for (const file of files) {
+    const ext = fileExtension(file.path);
+    if (!SOURCE_EXTS.has(ext)) continue;
+    counts.set(ext, (counts.get(ext) ?? 0) + 1);
+  }
+  const top = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
+  return top && top[1] >= 5 ? top[0] : undefined;
+}
+
+/**
+ * A broad regex over a large repo is a scoping failure, not an answer. Return
+ * where the matches actually live and the path/glob that would narrow them,
+ * with a small sample, instead of 64k+ chars of raw lines.
+ */
+function summarizeBroadRegex(
+  query: string,
+  text: string,
+  glob: string | undefined,
+  projectExt: string | undefined,
+  scope: string | undefined,
+): string {
+  const paths = new Set<string>();
+  const sample: string[] = [];
+  for (const line of text.split("\n")) {
+    const match = /^(.+?)(?::|-)\d+(?::|-)/.exec(line);
+    if (!match) continue;
+    paths.add(match[1]!);
+    if (sample.length < 60) sample.push(line);
+  }
+  const dirs = new Map<string, number>();
+  const areas = new Map<string, number>();
+  const exts = new Map<string, number>();
+  for (const file of paths) {
+    const slash = file.lastIndexOf("/");
+    const dir = slash >= 0 ? file.slice(0, slash) : ".";
+    dirs.set(dir, (dirs.get(dir) ?? 0) + 1);
+    const area = fileArea(file);
+    areas.set(area, (areas.get(area) ?? 0) + 1);
+    const ext = fileExtension(file);
+    exts.set(ext, (exts.get(ext) ?? 0) + 1);
+  }
+  const top = (counts: Map<string, number>, n: number): Array<[string, number]> =>
+    [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, n);
+  const topDirs = top(dirs, 6);
+  const topAreas = top(areas, 6);
+  const codeExts = [...exts.entries()]
+    .filter(([ext]) => SOURCE_EXTS.has(ext))
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8);
+  const otherExts = [...exts.entries()]
+    .filter(([ext]) => !SOURCE_EXTS.has(ext))
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6);
+  const hints: string[] = [];
+  const bestArea = topAreas[0];
+  const areaDominates = !!bestArea && bestArea[1] >= Math.max(5, Math.ceil(paths.size * 0.3));
+  const current = scope?.replace(/\/+$/, "");
+  // Never suggest a path that is the current scope or a parent of it: the
+  // caller already searched there.
+  const areaIsCurrent = !!current && (current === bestArea?.[0] || current.startsWith(`${bestArea?.[0]}/`));
+  if (areaDominates && !areaIsCurrent) {
+    hints.push(`path:"${bestArea![0]}"`);
+  }
+  // Prefer the source language used inside the dominant area: the matches may
+  // be mostly .html docs, but `Workspace/java/...` should suggest *.java.
+  // Only suggest a glob the caller did not already set.
+  if (!glob) {
+    let hintExt: [string, number] | undefined;
+    let areaHasSource = false;
+    if (areaDominates) {
+      const inArea = new Map<string, number>();
+      for (const file of paths) {
+        if (fileArea(file) !== bestArea![0]) continue;
+        const ext = fileExtension(file);
+        if (SOURCE_EXTS.has(ext)) inArea.set(ext, (inArea.get(ext) ?? 0) + 1);
+      }
+      hintExt = top(inArea, 1)[0];
+      areaHasSource = hintExt !== undefined;
+    }
+    // No source language in the dominant area (e.g. it is all docs): fall back
+    // to the project's main language. If the area has a plausible source
+    // language, trust it and do not steer toward an unrelated main language.
+    if (!hintExt && !areaHasSource && projectExt && (exts.get(projectExt) ?? 0) >= 3) {
+      hintExt = [projectExt, exts.get(projectExt) ?? 0];
+    }
+    if (!hintExt && !areaHasSource) {
+      const best = top(codeExts.length > 0 ? new Map(codeExts) : exts, 1)[0];
+      if (best && best[1] >= Math.max(3, Math.ceil(paths.size * 0.4))) hintExt = best;
+    }
+    if (hintExt && hintExt[0] !== "(no ext)" && hintExt[1] >= 3) {
+      hints.push(`glob:"*${hintExt[0]}"`);
+    }
+  }
+  return [
+    `<inspect query="${query}" mode="find" match="regex" truncated="true">`,
+    `too broad: ${paths.size} files matched. Use the issue's full phrase, and narrow with path or glob, then retry.`,
+    ...(hints.length > 0 ? [`try: ${hints.join(" or ")}`] : []),
+    "top areas:",
+    ...topAreas.map(([area, count]) => `  ${count}  ${area}`),
+    "top folders:",
+    ...topDirs.map(([dir, count]) => `  ${count}  ${dir}`),
+    ...(codeExts.length > 0
+      ? [`code extensions: ${codeExts.map(([ext, count]) => `${ext} ${count}`).join(", ")}`]
+      : []),
+    `other extensions: ${otherExts.map(([ext, count]) => `${ext} ${count}`).join(", ") || "(none)"}`,
+    "sample matches:",
+    capText(sample.join("\n"), REGEX_SAMPLE_CHARS).text,
+    "</inspect>",
+  ].join("\n");
+}
 
 export function inspectTool(ctx: ToolContext): AgentTool<typeof InspectParams> {
   return {
@@ -324,7 +473,8 @@ export function inspectTool(ctx: ToolContext): AgentTool<typeof InspectParams> {
       "Keyword search falls back to file-content search when no symbol or path matches. " +
       "Use detail=outline for signatures, summary (default) for matched bodies, full for capped bodies; " +
       "offset/limit/around/symbol page a file. This replaces read and search — do not page with offset unless paging. " +
-      "A declared readonly mount is read as external/<mount>/<path>; query external lists them with their sources.",
+      "A declared readonly mount is read as external/<mount>/<path>; query external lists them with their sources. " +
+      "On a large repo scope a regex with glob or path; a broad result returns the folders and the glob to retry with.",
     parameters: InspectParams,
     prepareArguments: (args) => legacyToQuery(cleanInspectArgs(args as Record<string, unknown>) as Params) as Static<typeof InspectParams>,
     async execute(_id, raw: Static<typeof InspectParams>) {
@@ -390,8 +540,11 @@ export function inspectTool(ctx: ToolContext): AgentTool<typeof InspectParams> {
         if (params.regex === true) {
           const { runProc } = await import("../proc.js");
           const { excludeGlobs } = await import("./safety.js");
+          const glob = params.glob?.trim() || undefined;
           const args = ["--line-number", "--with-filename", "--no-heading", "--color", "never",
-            "--max-count", "60", "--context", "2", ...excludeGlobs(), "--", query];
+            "--max-count", "60", "--context", "2", ...excludeGlobs()];
+          if (glob) args.push("--glob", glob);
+          args.push("--", query);
           if (scope) args.push(scope);
           const result = await runProc("rg", args, { cwd: ctx.root, timeoutMs: 30_000 });
           if (result.outcome !== "exit") {
@@ -405,8 +558,12 @@ export function inspectTool(ctx: ToolContext): AgentTool<typeof InspectParams> {
           // A broad regex over a large repo can return megabytes. One tool
           // result must never consume the whole prompt, or the next request
           // exceeds the model window (observed: "MAR" over 37k files returned
-          // 4.2 MB). Keep the same byte cap as the non-regex find path.
+          // 4.2 MB). A result this large is a scoping failure: name the
+          // folders/extensions and the path/glob that would narrow it.
           const text = result.stdout.trimEnd() || "no matches";
+          if (text.length > REGEX_SUMMARY_CHARS) {
+            return ok(summarizeBroadRegex(query, text, glob, dominantSourceExtension(map.files), scope));
+          }
           const capped = capText(text, FIND_BYTES_CAP);
           const envelope = `<inspect query="${query}" mode="find" match="regex">\n${capped.text}\n</inspect>`;
           return ok(envelope);

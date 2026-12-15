@@ -6,7 +6,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -54,8 +54,66 @@ describe("inspect regex output", () => {
       );
       const text = out.content.map((part) => part.text ?? "").join("\n");
       assert.ok(!out.isError, text);
-      assert.match(text, /output capped at 131072 bytes/);
-      assert.ok(text.length < 200_000, `result was ${text.length} chars`);
+      assert.match(text, /too broad: 40 files matched/);
+      assert.match(text, /top folders:/);
+      assert.match(text, /glob:"\*\.txt"/);
+      assert.ok(text.length < 30_000, `result was ${text.length} chars`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("scopes a regex to the requested glob", async () => {
+    const root = mkdtempSync(join(tmpdir(), "mc-inspect-glob-"));
+    try {
+      mkdirSync(join(root, "src"));
+      mkdirSync(join(root, "docs"));
+      writeFileSync(join(root, "src", "A.java"), "NEEDLE in java\n", "utf8");
+      writeFileSync(join(root, "docs", "b.md"), "NEEDLE in docs\n", "utf8");
+
+      const tool = inspectTool({ root, commands: new Map() });
+      const out = await tool.execute(
+        "t1",
+        { query: "NEEDLE", regex: true, glob: "*.java" },
+        new AbortController().signal,
+      );
+      const text = out.content.map((part) => part.text ?? "").join("\n");
+      assert.ok(!out.isError, text);
+      assert.match(text, /src\/A\.java:1:/);
+      assert.doesNotMatch(text, /docs\/b\.md/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("prefers the project's main language over doc noise", async () => {
+    const root = mkdtempSync(join(tmpdir(), "mc-inspect-language-"));
+    try {
+      mkdirSync(join(root, "src"));
+      mkdirSync(join(root, "docs"));
+      // The project is Java: many source files, even if few match.
+      for (let i = 0; i < 60; i += 1) {
+        writeFileSync(join(root, "src", `C${i}.java`), "class C {}\n", "utf8");
+      }
+      for (let i = 0; i < 3; i += 1) {
+        writeFileSync(join(root, "src", `Hit${i}.java`), "NEEDLE\n", "utf8");
+      }
+      // The broad hit set is dominated by generated docs.
+      for (let i = 0; i < 40; i += 1) {
+        const lines = Array.from({ length: 60 }, (_, n) => `NEEDLE ${n} ${"x".repeat(150)}`);
+        writeFileSync(join(root, "docs", `d${i}.md`), `${lines.join("\n")}\n`, "utf8");
+      }
+
+      const tool = inspectTool({ root, commands: new Map() });
+      const out = await tool.execute(
+        "t1",
+        { query: "NEEDLE", regex: true },
+        new AbortController().signal,
+      );
+      const text = out.content.map((part) => part.text ?? "").join("\n");
+      assert.ok(!out.isError, text);
+      assert.match(text, /try: .*glob:"\*\.java"/);
+      assert.match(text, /code extensions: \.java 3/);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
