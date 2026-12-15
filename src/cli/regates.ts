@@ -99,7 +99,12 @@ export async function cmdRegates(id: string | undefined, argv: string[]): Promis
   recorder.event("gates", {
     attempt: 1,
     passed: result.passed,
-    results: result.results.map((r) => ({ command: r.command, passed: r.passed, durationMs: r.durationMs })),
+    results: result.results.map((r) => ({
+      command: r.command,
+      passed: r.passed,
+      durationMs: r.durationMs,
+      ...(r.warning ? { warning: r.warning } : {}),
+    })),
   });
 
   if (!result.passed) {

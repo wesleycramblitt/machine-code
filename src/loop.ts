@@ -2528,7 +2528,12 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
       recorder.event("gates", {
         attempt: gateAttempts,
         passed: gateResult.passed,
-        results: gateResult.results.map((r) => ({ command: r.command, passed: r.passed, durationMs: r.durationMs })),
+        results: gateResult.results.map((r) => ({
+          command: r.command,
+          passed: r.passed,
+          durationMs: r.durationMs,
+          ...(r.warning ? { warning: r.warning } : {}),
+        })),
       });
 
       if (gateResult.passed) {

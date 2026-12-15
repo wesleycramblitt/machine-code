@@ -226,7 +226,9 @@ HEAD repo root (the worktree copy never executes) and mutating roles
 (engineer, sudo) may run them with an argv vector. Acceptance gates are
 separate: they are the repo-root Makefile targets (`make:build`,
 `make:test`), which legacy `script:build`/`script:test` acceptance names
-normalize to, and only the runner runs them.
+normalize to, and only the runner runs them. If the repo has no Makefile,
+build and test gates pass with a warning (`skipped, no Makefile`) rather than
+failing; `make:clean` and other targets still run.
 
 ```bash
 scripts/build.sh        # npm run build (tsc + chmod dist/cli.js)

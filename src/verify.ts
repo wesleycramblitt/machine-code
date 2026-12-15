@@ -6,6 +6,8 @@
  * Commands are named, typed manifests dispatched through the command registry
  * — never shell strings.
  */
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { runCommand, type CommandContext, type CommandSpec } from "./commands/registry.js";
 import type { TaskPacket } from "./packet.js";
 
@@ -15,6 +17,17 @@ export interface GateResult {
   passed: boolean;
   output: string;
   durationMs: number;
+  /** A non-fatal note, e.g. a build gate skipped because the repo has no Makefile. */
+  warning?: string;
+}
+
+/** Repos without a Makefile cannot have make:* gates fail: there is nothing to
+ * run, and a fresh/small repo should still be able to complete. */
+const MAKEFILE_NAMES = ["Makefile", "makefile", "GNUmakefile"];
+const MAKEFILE_GATES = new Set(["make:build", "make:test"]);
+
+function hasMakefile(root: string): boolean {
+  return MAKEFILE_NAMES.some((name) => existsSync(join(root, name)));
 }
 
 export interface GateResolution {
@@ -137,6 +150,21 @@ export async function runGates(
   const results: GateResult[] = [];
   for (const gate of gates) {
     const start = Date.now();
+    // A build/test gate in a repo with no Makefile succeeds with a warning:
+    // there is no gate surface to run, and failing would block every small or
+    // new repo that has not added one yet. make:clean is not skipped.
+    if (MAKEFILE_GATES.has(gate.command) && !hasMakefile(ctx.root)) {
+      const warning = `${gate.command}: skipped, no Makefile`;
+      results.push({
+        command: gate.command,
+        args: gate.args,
+        passed: true,
+        output: warning,
+        durationMs: 0,
+        warning,
+      });
+      continue;
+    }
     let output = "";
     let isError = true;
     try {

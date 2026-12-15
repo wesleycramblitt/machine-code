@@ -437,7 +437,7 @@ Two different contracts live here:
   constraints. `review: agent` asks an independent agent to judge that
   definition; `review: human` leaves the merge decision to a person.
 
-Acceptance commands name gates: the Makefile targets (`make:build`, `make:test`), spelled `script:build`/`script:test` in stored issues. They are argv vectors, never shell strings.
+Acceptance commands name gates: the Makefile targets (`make:build`, `make:test`), spelled `script:build`/`script:test` in stored issues. They are argv vectors, never shell strings. A repo with no Makefile has no build/test gate surface: those gates pass with a warning (`skipped, no Makefile`) instead of failing. Other Makefile targets (`make:clean`) still run normally.
 
 ### Scripts, gates, and verification modes
 

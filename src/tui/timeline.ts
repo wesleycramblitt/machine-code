@@ -408,10 +408,17 @@ export function describeTimelineEvent(event: TimelineEventLike): string {
       });
     case "gates": {
       const results = Array.isArray(event.results)
-        ? (event.results as Array<{ passed?: boolean; command?: string }>)
+        ? (event.results as Array<{ passed?: boolean; command?: string; warning?: string }>)
         : [];
+      const warnings = results
+        .map((gate) => (typeof gate.warning === "string" ? gate.warning : ""))
+        .filter(Boolean);
       const failed = results.filter((gate) => gate.passed !== true);
-      if (event.passed) return "all acceptance gates passed";
+      if (event.passed) {
+        return warnings.length > 0
+          ? `all acceptance gates passed — ${warnings.join("; ")}`
+          : "all acceptance gates passed";
+      }
       const first = failed.map((gate) => text(gate.command)).find((name) => name) ?? "an unknown command";
       return failed.length > 1
         ? `${failed.length} acceptance gates failed, starting with ${first}`
