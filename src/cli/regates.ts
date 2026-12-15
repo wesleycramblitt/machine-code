@@ -14,13 +14,12 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { layout } from "../paths.js";
 import { findRunAnywhere, fail, printRunOutcome, EXIT } from "./common.js";
-import { allCommands } from "../commands/registry.js";
 import { RunRecorder } from "../state/runs.js";
 import { reconcileRun } from "../state/runs.js";
 import { appendIssueGateFailure, findIssue, gateFailureAttempts, moveIssue, updateIssueMeta } from "../plan/issues.js";
 import { issueToTaskPacket, runIssuePostScripts } from "../tasks/issue.js";
 import { ProcessSupervisor } from "../processes/supervisor.js";
-import { gateFailureText, resolveGates, resolvePostScripts, runGates, withSyncGate } from "../verify.js";
+import { gateCommandMap, gateFailureText, resolveGates, resolvePostScripts, runGates, withSyncGate } from "../verify.js";
 import { ensureCommitted, mergeBranchIntoMain } from "../tasks/merge.js";
 import { pushFeatureBranch } from "../tasks/sync.js";
 import { recreateWorktreeFromBranch, branchExists } from "../worktree.js";
@@ -48,7 +47,7 @@ export async function cmdRegates(id: string | undefined, argv: string[]): Promis
   // Scripts execute only from the HEAD repo root. The run worktree is agent-
   // editable, so worktree scripts must never enter a command map (see
   // src/commands/scripts.ts).
-  const gateCommands = allCommands(l, { scriptsRoot: l.repoRoot });
+  const gateCommands = gateCommandMap(l);
   const issueGates = issue ? resolveGates(issueToTaskPacket(issue), gateCommands) : [];
   if (issueGates.length === 0) {
     fail(`run ${id} has no acceptance gates${issue ? "" : " (no issue attached)"}; nothing to verify`);
@@ -83,7 +82,7 @@ export async function cmdRegates(id: string | undefined, argv: string[]): Promis
       fail(`run ${id} has no worktree and no branch to rebuild it from`);
     }
   }
-  const runGateCommands = allCommands(l, { scriptsRoot: l.repoRoot });
+  const runGateCommands = gateCommandMap(l);
 
   const recorder = RunRecorder.reopen(l, summary);
   recorder.setStatus("running", "regates");
@@ -104,16 +103,24 @@ export async function cmdRegates(id: string | undefined, argv: string[]): Promis
       passed: r.passed,
       durationMs: r.durationMs,
       ...(r.warning ? { warning: r.warning } : {}),
+      ...(r.passed ? {} : { failure: r.output.slice(0, 400) }),
     })),
   });
 
   if (!result.passed) {
     const failure = gateFailureText(result.results);
+    const first = result.results.find((r) => !r.passed);
+    // Record the reason, not just "gates failed": a re-gate that fails on an
+    // infrastructure command is a different problem from a failing build.
+    const firstLine = first?.output.trim().split("\n")[0]?.slice(0, 200) ?? "";
+    const reason = first
+      ? `gates failed on re-gate: ${first.command}${firstLine ? `: ${firstLine}` : ""}`
+      : "gates failed on re-gate";
     if (issue && (issue.kind === "features" || issue.kind === "bugs")) {
       appendIssueGateFailure(issue.path, failure, gateFailureAttempts(issue.body) + 1);
       moveIssue(l, issue.slug, "failed-gates");
     }
-    recorder.finalize("blocked", "gates failed on re-gate");
+    recorder.finalize("blocked", reason);
     printRunOutcome({ status: "blocked", finalText: failure }, recorder);
     return EXIT.blocked;
   }

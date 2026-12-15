@@ -8,7 +8,9 @@
  */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { runCommand, type CommandContext, type CommandSpec } from "./commands/registry.js";
+import { allCommands, runCommand, type CommandContext, type CommandSpec } from "./commands/registry.js";
+import { vcsSyncCommand } from "./commands/vcs.js";
+import type { Layout } from "./paths.js";
 import type { TaskPacket } from "./packet.js";
 
 export interface GateResult {
@@ -42,6 +44,21 @@ export interface GateSpec {
   /** Stop the gate sequence when this gate fails (later gates would run on a
    * tree that is not ready, e.g. build after an unresolved sync conflict). */
   stopOnFailure?: boolean;
+}
+
+/**
+ * Commands available to gate dispatch: the normal registry plus the
+ * runner-owned sync gate. `vcs:sync` is deliberately absent from the agent's
+ * `allCommands` map, so every gate path must add it explicitly. Regates used
+ * the plain map and dispatched `vcs:sync` as an unknown command.
+ */
+export function gateCommandMap(
+  layout: Layout,
+  scriptsRoot: string = layout.repoRoot,
+): Map<string, CommandSpec> {
+  const map = allCommands(layout, { scriptsRoot });
+  map.set(vcsSyncCommand.name, vcsSyncCommand);
+  return map;
 }
 
 /** Runner-owned gate that merges the base branch into the worktree before
