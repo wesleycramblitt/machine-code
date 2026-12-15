@@ -32,6 +32,36 @@ describe("inspect legacy target", () => {
   });
 });
 
+describe("inspect regex output", () => {
+  it("caps a broad regex result instead of returning megabytes", async () => {
+    const root = mkdtempSync(join(tmpdir(), "mc-inspect-regex-"));
+    try {
+      // rg caps at 60 matches per file, so the blowup needs many files
+      // (the real failure: a broad regex across 37k files returned 4.2 MB).
+      for (let file = 0; file < 40; file += 1) {
+        const lines = Array.from(
+          { length: 60 },
+          (_, line) => `needle ${line} ${"x".repeat(150)}`,
+        );
+        writeFileSync(join(root, `big-${file}.txt`), `${lines.join("\n")}\n`, "utf8");
+      }
+
+      const tool = inspectTool({ root, commands: new Map() });
+      const out = await tool.execute(
+        "t1",
+        { query: "needle", regex: true },
+        new AbortController().signal,
+      );
+      const text = out.content.map((part) => part.text ?? "").join("\n");
+      assert.ok(!out.isError, text);
+      assert.match(text, /output capped at 131072 bytes/);
+      assert.ok(text.length < 200_000, `result was ${text.length} chars`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("inspect external mounts", () => {
   it("reads mounts.toml from the main checkout, not the run worktree", async () => {
     const main = mkdtempSync(join(tmpdir(), "mc-external-main-"));

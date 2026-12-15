@@ -600,7 +600,11 @@ export async function cmdPack(argv: string[]): Promise<number> {
   const { contextBudget, inputCost } = await import("../context/budget.js");
   const { roleSkillPresets } = await import("../agents.js");
   const { agentDef: agentDefLoader } = await import("../agents.js");
-  const budget = contextBudget(row.context || row.capabilities.contextWindow, agentDefObj.expectedOutputTokens);
+  const budget = contextBudget(
+    row.context || row.capabilities.contextWindow,
+    agentDefObj.expectedOutputTokens,
+    machine.context.maxChars,
+  );
   const bundle = await assembleContext({
     layout: l,
     machine,

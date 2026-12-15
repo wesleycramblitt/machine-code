@@ -11,7 +11,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { requestedOutputTokens } from "../dist/context/budget.js";
+import { contextBudget, requestedOutputTokens } from "../dist/context/budget.js";
 
 describe("requestedOutputTokens", () => {
   it("scales with the context window instead of a flat cap", () => {
@@ -70,5 +70,25 @@ describe("requestedOutputTokens", () => {
       }),
       200_000,
     );
+  });
+});
+
+describe("contextBudget", () => {
+  it("uses the context window when no configured ceiling is set", () => {
+    const budget = contextBudget(1_048_576, 16_000);
+    assert.ok(budget.inputTokens > 1_000_000);
+    assert.ok(budget.inputChars > 4_000_000);
+  });
+
+  it("caps a huge window at the configured max_chars", () => {
+    const budget = contextBudget(1_048_576, 16_000, 64_000);
+    assert.equal(budget.inputChars <= 64_000, true);
+    assert.equal(budget.inputTokens <= 16_000, true);
+  });
+
+  it("does not raise a small window above its own budget", () => {
+    const budget = contextBudget(32_000, 8_000, 64_000);
+    assert.ok(budget.inputTokens < 32_000);
+    assert.ok(budget.inputChars <= 64_000);
   });
 });

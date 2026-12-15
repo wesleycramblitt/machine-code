@@ -841,7 +841,11 @@ export async function runTui(): Promise<void> {
       ...(s.newRunParentId ? ["--parent", s.newRunParentId] : []),
     ];
     if (modelState.model && previewPolicy) {
-      const budget = contextBudget(modelState.model.context, previewPolicy.expectedOutputTokens);
+      const budget = contextBudget(
+        modelState.model.context,
+        previewPolicy.expectedOutputTokens,
+        modelState.machine?.context.maxChars,
+      );
       args.push("--context-budget", String(budget.inputChars));
     }
     if (s.newrun.floors === "off") {

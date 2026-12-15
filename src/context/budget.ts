@@ -61,19 +61,29 @@ export interface ContextBudget {
  * Input budget for one request. `expectedOutputTokens` is the role's expected
  * response, not the model's maximum. A model that supports 384k output does
  * not need 384k reserved when the run asks for 2k.
+ *
+ * `maxInputChars` is the configured ceiling (`[context] max_chars`). The
+ * context window is an upper bound, not a target: a 1M-token model must not
+ * allocate a 1M-token prompt when the repo config asks for a much smaller
+ * working set. The ceiling wins whenever it is lower.
  */
 export function contextBudget(
   contextWindowTokens: number,
   expectedOutputTokens: number,
+  maxInputChars?: number,
 ): ContextBudget {
   const window = Math.max(8_000, Math.floor(contextWindowTokens));
   const reserve = Math.max(MIN_OUTPUT_RESERVE, Math.floor(expectedOutputTokens)) + PROVIDER_RESERVE;
-  const inputTokens = Math.max(4_000, window - reserve);
+  const windowInputTokens = Math.max(4_000, window - reserve);
+  const ceilingChars = maxInputChars && maxInputChars > 0 ? Math.floor(maxInputChars) : Number.POSITIVE_INFINITY;
+  const ceilingTokens = Number.isFinite(ceilingChars) ? Math.floor(ceilingChars / CHARS_PER_TOKEN) : Number.POSITIVE_INFINITY;
+  const inputTokens = Math.max(1_000, Math.min(windowInputTokens, ceilingTokens));
+  const inputChars = Math.min(inputTokens * CHARS_PER_TOKEN, ceilingChars);
   return {
     contextWindowTokens: window,
     outputReserveTokens: reserve,
     inputTokens,
-    inputChars: inputTokens * CHARS_PER_TOKEN,
+    inputChars,
   };
 }
 

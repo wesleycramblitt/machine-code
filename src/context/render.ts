@@ -102,6 +102,29 @@ function transcriptSteps(messages: readonly MessageLike[]): MessageLike[] {
   return out;
 }
 
+/** One broad tool result (a regex search, an unfiltered list) must not take
+ * the whole prompt. The run transcript keeps the full text; the model sees a
+ * bounded view with a narrowing hint. */
+const MAX_TOOL_RESULT_CHARS = 24_000;
+
+function capToolResult(message: MessageLike, maxChars = MAX_TOOL_RESULT_CHARS): MessageLike {
+  if (message.role !== "toolResult" || !Array.isArray(message.content) || message.content.length !== 1) {
+    return message;
+  }
+  const block = message.content[0] as Record<string, unknown> | undefined;
+  if (!block || block.type !== "text" || typeof block.text !== "string") return message;
+  if (block.text.length <= maxChars) return message;
+  return {
+    ...message,
+    content: [
+      {
+        ...block,
+        text: `${block.text.slice(0, maxChars)}\n…[tool result truncated to ${maxChars} chars; narrow the query]`,
+      },
+    ],
+  };
+}
+
 function textOfMessage(message: MessageLike): string {
   if (typeof message.content === "string") return message.content;
   if (!Array.isArray(message.content)) return "";
@@ -138,7 +161,9 @@ function transcriptMessages(source: readonly MessageLike[], proseMaxChars = 0): 
     used += size;
     prose.unshift(group);
   }
-  return [...steps.slice(0, firstAssistant), ...prose.flat(), ...recent.flat()];
+  return [...steps.slice(0, firstAssistant), ...prose.flat(), ...recent.flat()].map((message) =>
+    capToolResult(message),
+  );
 }
 
 /** ToolCallIds whose results survive in the kept transcript window. The

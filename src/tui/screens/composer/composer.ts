@@ -561,7 +561,11 @@ export function renderComposer(props: ComposerProps): ComposerFrame {
   const contextTokens = Math.max(0, totalTokens - excludedTokens) + tokensForChars(ctx.promptChars);
   const previewPolicy: any = preview.policy;
   const modelChars = preview.model && previewPolicy
-    ? contextBudget(preview.model.context, previewPolicy.expectedOutputTokens).inputChars
+    ? contextBudget(
+        preview.model.context,
+        previewPolicy.expectedOutputTokens,
+        preview.machine?.context.maxChars,
+      ).inputChars
     : undefined;
   const usedChars = contextTokens * 4;
   const contextWarning = modelChars === undefined

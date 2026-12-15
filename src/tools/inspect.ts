@@ -402,8 +402,13 @@ export function inspectTool(ctx: ToolContext): AgentTool<typeof InspectParams> {
             const envelope = `<inspect query="${query}" mode="find" match="regex">\nno matches\n</inspect>`;
                         return ok(envelope);
           }
+          // A broad regex over a large repo can return megabytes. One tool
+          // result must never consume the whole prompt, or the next request
+          // exceeds the model window (observed: "MAR" over 37k files returned
+          // 4.2 MB). Keep the same byte cap as the non-regex find path.
           const text = result.stdout.trimEnd() || "no matches";
-          const envelope = `<inspect query="${query}" mode="find" match="regex">\n${text}\n</inspect>`;
+          const capped = capText(text, FIND_BYTES_CAP);
+          const envelope = `<inspect query="${query}" mode="find" match="regex">\n${capped.text}\n</inspect>`;
           return ok(envelope);
         }
 

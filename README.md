@@ -634,9 +634,13 @@ exactly the context curated in the composer plus the always-on indexes. There
 is no automatic preload, dependency expansion, inferred verification list, or hidden
 note scoring: the model
 reads, searches, or expands a symbol when it needs more. Context is assembled
-in priority order. If it exceeds the
-selected model's input budget, the run records a warning and names the omitted
-or truncated sources; the pre-run composer warns at 80% and over budget. A
+in priority order and capped by `[context] max_chars` (default 64000 chars,
+about 16k tokens): a 1M-token model does not get a 1M-token prompt. Raise it in
+`~/.machine_code/config.toml` or the repo policy to use more. A single
+oversized tool result is truncated to 24k chars in the prompt (the run
+transcript keeps the full text). If the prompt exceeds the budget, the run
+records a warning and names the omitted or truncated sources; the pre-run
+composer warns at 80% and over budget. A
 past-end read is an
 error and never creates read coverage. The state block includes merged Read
 coverage per file with its artifact ids, so the model can see what it already

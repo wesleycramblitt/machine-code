@@ -1658,7 +1658,13 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
       prepareRequest: async ({ context }) => {
         const renderFor = async (row: CatalogueRow | null) => {
           const agentPolicy = input.fullPolicy?.agents?.[input.agent.name];
-          const budget = row ? contextBudget(row.context, agentPolicy?.expectedOutputTokens ?? 16_000) : null;
+          const budget = row
+            ? contextBudget(
+                row.context,
+                agentPolicy?.expectedOutputTokens ?? 16_000,
+                input.machine.context.maxChars,
+              )
+            : null;
           lastBudget = budget;
 
           // Unified budget pool: 90% of the model's input window covers
