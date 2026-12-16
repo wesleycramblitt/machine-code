@@ -132,6 +132,7 @@ export async function cmdRegates(id: string | undefined, argv: string[]): Promis
       toolRoot,
       summary.baseRef,
       `mc(${issue?.slug ?? id}): ${issue?.prompt ?? summary.request ?? id}\n\nrun: ${id}\nregates: ${id}`,
+      summary.baseBranch,
     );
   } catch (error) {
     const msg = `commit failed: ${error instanceof Error ? error.message : String(error)}`;

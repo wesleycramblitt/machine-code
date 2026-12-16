@@ -21,6 +21,7 @@ import { readIssue, writeIssue, findIssue } from "../dist/plan/issues.js";
 import { unmetDepends, unknownDepends } from "../dist/tasks/issue.js";
 import { overlapFootprints } from "../dist/plan/overlap.js";
 import { fastForwardMain, syncWorktreeWithMain, mergeInProgress } from "../dist/tasks/sync.js";
+import { ensureCommitted } from "../dist/tasks/merge.js";
 import { withMergeLock } from "../dist/worktree.js";
 import { CORE_COMMANDS, runCommand } from "../dist/commands/registry.js";
 
@@ -388,6 +389,37 @@ describe("issue-curation:verify kind-precise matching", () => {
       assert.equal(matchChangedIssue(all, ".machine_code/issues/features/todo/other.md"), undefined);
       assert.equal(matchChangedIssue(all, "src/loop.ts"), undefined);
     } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("ensureCommitted base branch", () => {
+  it("counts a worktree branch against the supplied base, not itself", async () => {
+    const { root, git } = repo();
+    const parent = mkdtempSync(join(tmpdir(), "mc-merge-wt-"));
+    const wt = join(parent, "wt");
+    try {
+      git("checkout", "-q", "-b", "feature");
+      writeFileSync(join(root, "b.txt"), "work\n");
+      git("add", "b.txt");
+      git("commit", "-q", "-m", "work");
+      const head = git("rev-parse", "HEAD");
+      git("checkout", "-q", "main");
+      const base = git("rev-parse", "main");
+      git("worktree", "add", "-q", wt, "feature");
+
+      // Without the base, defaultBaseBranch(worktree) resolves to `feature`
+      // itself and the range is empty. The caller's base must win.
+      const commit = await ensureCommitted(wt, base, "probe", "main");
+      assert.equal(commit, head);
+    } finally {
+      try {
+        git("worktree", "remove", "--force", wt);
+      } catch {
+        // best effort cleanup
+      }
+      rmSync(parent, { recursive: true, force: true });
       rmSync(root, { recursive: true, force: true });
     }
   });

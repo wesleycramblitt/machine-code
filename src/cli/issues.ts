@@ -412,6 +412,7 @@ export async function runIssueBuild(
           toolRoot,
           recorder.current.baseRef,
           `mc(${slug}): ${goal}\n\nrun: ${recorder.id}\nissue: ${slug}`,
+          recorder.current.baseBranch,
         );
       } catch (error) {
         result = {

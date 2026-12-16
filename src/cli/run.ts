@@ -1276,6 +1276,7 @@ export async function cmdRun(argv: string[]): Promise<number> {
           toolRoot,
           recorder.current.baseRef,
           `mc(${issue.slug}): ${issue.prompt}\n\nrun: ${recorder.id}\nissue: ${issue.slug}`,
+          recorder.current.baseBranch,
         );
       } catch (error) {
         result = {
@@ -1868,6 +1869,7 @@ export async function cmdResume(id: string | undefined, argv: string[]): Promise
           toolRoot,
           recorder.current.baseRef,
           `mc(${resumeIssue.slug}): ${resumeIssue.prompt}\n\nrun: ${recorder.id}\nissue: ${resumeIssue.slug}`,
+          recorder.current.baseBranch,
         );
         if (commit) {
           recorder.patchSummary({ commit });

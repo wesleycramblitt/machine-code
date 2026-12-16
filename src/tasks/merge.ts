@@ -22,11 +22,17 @@ import {
 
 export { abortMergeIfInProgress } from "./sync.js";
 
-/** Commits dirty work, or accepts an existing commit on the branch. */
+/** Commits dirty work, or accepts an existing commit on the branch.
+ *
+ * `baseBranch` must be the run's base branch when `path` is a run worktree:
+ * `defaultBaseBranch` cannot infer it there (the current branch is the
+ * feature branch), and comparing the branch against itself reports a clean
+ * run as "no committable change". */
 export async function ensureCommitted(
   path: string,
   baseRef: string | undefined,
   message: string,
+  baseBranch?: string,
 ): Promise<string | null> {
   const committed = await commitWorktree({ path, message });
   if (committed.sha) return committed.sha;
@@ -35,10 +41,10 @@ export async function ensureCommitted(
   // not the agent's work. `origin/main..HEAD` is empty for a no-op run.
   // `--no-merges` excludes the sync merge itself, which would otherwise
   // count a no-op run as having work.
-  const baseBranch = await defaultBaseBranch(path);
-  let base = `origin/${baseBranch}`;
-  if (!(await refExists(path, base))) base = baseBranch;
-  if (!(await refExists(path, base))) base = baseRef ?? baseBranch;
+  const branch = baseBranch?.trim() || (await defaultBaseBranch(path));
+  let base = `origin/${branch}`;
+  if (!(await refExists(path, base))) base = branch;
+  if (!(await refExists(path, base))) base = baseRef ?? branch;
   const ahead = await runProc("git", ["rev-list", "--no-merges", "--count", `${base}..HEAD`], {
     cwd: path,
     timeoutMs: 30_000,
