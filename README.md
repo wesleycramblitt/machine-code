@@ -504,8 +504,9 @@ blocked
 done
 ```
 
-After a successful merge, the runner rebuilds `main` with `scripts/build.sh`
-so the binary the user runs is current. The running TUI must be restarted.
+After a successful merge, the runner validates `main` with the `make:build`
+gate (skipped with a warning when the repo has no Makefile). It never runs a
+`scripts/` command. The running TUI must be restarted.
 
 Direct engineer runs get the `clean-code` skill. Verified runs get
 `clean-code` plus `verified-testing`; the test skill is never injected into a
