@@ -654,6 +654,14 @@ export async function runTui(): Promise<void> {
     return effective;
   };
 
+  // Hint scoring walks the whole cached map (70-130ms on a 37k-file repo).
+  // Refresh only on real events: opening the composer, changing the issue, or
+  // finishing prompt edit. No timer and no per-keystroke work — the runner
+  // recomputes hints from the final prompt at run creation regardless.
+  let runHintCache: { key: string; hints: FileHint[] } | null = null;
+  let hintWasInsert = false;
+  let hintWasComposer = false;
+
   const modelPreview = (): {
     context: ContextPreview;
     model?: CatalogueRow;
@@ -666,6 +674,28 @@ export async function runTui(): Promise<void> {
   } => {
     const newRunLayout = layout(s.newRunRepo);
     const newRunIssue = s.newrun.item ? findIssue(newRunLayout, s.newrun.item) : null;
+
+    const hintKey = `${s.newRunRepo}\0${s.newrun.item ?? ""}`;
+    const inComposer = s.screen === "newrun";
+    const refreshHints =
+      !runHintCache ||
+      runHintCache.key !== hintKey ||
+      (inComposer && !hintWasComposer) ||
+      (hintWasInsert && !s.newRunInsert);
+    hintWasInsert = inComposer && s.newRunInsert;
+    hintWasComposer = inComposer;
+    let fileHints: FileHint[];
+    if (refreshHints) {
+      const cachedMap = readCachedMap(newRunLayout.repoRoot);
+      const request = s.newrun.prompt.trim() || newRunIssue?.prompt || "";
+      fileHints = cachedMap
+        ? suggestHints({ map: cachedMap, request, repoRoot: newRunLayout.repoRoot, limit: 3 })
+        : [];
+      runHintCache = { key: hintKey, hints: fileHints };
+    } else {
+      fileHints = runHintCache!.hints;
+    }
+
     // Everything below depends on the repo/issue, not on the text being typed.
     // Cache it for the duration of an insert session so keystrokes stay cheap.
     const skillModesKey = [...s.newRunSkillModes.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => `${k}=${v}`).join(",");
@@ -682,16 +712,7 @@ export async function runTui(): Promise<void> {
     ) {
       const statuses = providerStatuses(createModelsCollection());
       const machine = (() => { try { return loadMachineConfig(newRunLayout); } catch { return undefined; } })();
-      // Hint scoring walks the full cached map (~70-130ms on 37k files).
-      // Fold it into the cached preview so typing and navigation never pay
-      // for it on every frame.
-      const cachedMap = readCachedMap(newRunLayout.repoRoot);
-      const suggestionPrompt = s.newrun.prompt.trim() || newRunIssue?.prompt || "";
-      const fileHints = cachedMap
-        ? suggestHints({ map: cachedMap, request: suggestionPrompt, repoRoot: newRunLayout.repoRoot, limit: 3 })
-        : [];
       s.newRunPreviewCache = {
-        fileHints,
         key: previewKey,
         at: Date.now(),
         context: previewContext(newRunLayout, "", {
@@ -734,7 +755,7 @@ export async function runTui(): Promise<void> {
     const context: ContextPreview = { ...base.context, promptChars: previewPrompt.length };
     const machine = base.machine;
     const catalogue = base.catalogue;
-    if (!machine || !catalogue) return { context, error: "configuration/catalogue unavailable", machine, fileHints: base.fileHints };
+    if (!machine || !catalogue) return { context, error: "configuration/catalogue unavailable", machine, fileHints: fileHints };
     let resolved;
     try {
       resolved = resolveAgent(newRunLayout, s.newrun.agent, {
@@ -746,10 +767,10 @@ export async function runTui(): Promise<void> {
         verification: newRunIssue?.verification ?? "direct",
       });
     } catch {
-      return { context, error: `unknown agent ${s.newrun.agent}`, machine, fileHints: base.fileHints };
+      return { context, error: `unknown agent ${s.newrun.agent}`, machine, fileHints: fileHints };
     }
     const ap = resolved.def;
-    if (!ap) return { context, error: `unknown agent ${s.newrun.agent}`, machine, fileHints: base.fileHints };
+    if (!ap) return { context, error: `unknown agent ${s.newrun.agent}`, machine, fileHints: fileHints };
     s.newRunRequiredSkills = [...resolved.def.requiredSkills];
     const toolChars = toolSchemaChars(resolved.def.tools);
     // One selection context for preview: same builder the run uses, so the
@@ -806,7 +827,7 @@ export async function runTui(): Promise<void> {
         error: reasons ? `${result.error} (${reasons})${pin}` : `${result.error}${pin}`,
         machine,
         policy: base.policy,
-        fileHints: base.fileHints,
+        fileHints: fileHints,
       };
     }
     return {
@@ -816,7 +837,7 @@ export async function runTui(): Promise<void> {
       estimate: result.estimate,
       machine,
       policy: base.policy,
-      fileHints: base.fileHints,
+      fileHints: fileHints,
     };
   };
 
