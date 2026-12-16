@@ -780,7 +780,10 @@ export function inspectTool(ctx: ToolContext): AgentTool<typeof InspectParams> {
           const header = `## ${entry.path} — ${entry.reason} [match: ${kind}]`;
           const evidence: string[] = [];
           for (const symbol of file?.symbols.slice(0, 24) ?? []) {
-            const via = entry.symbolVia[symbol.name] ?? [];
+            // `constructor`/`toString` resolve to inherited functions on a
+            // plain object; only a real token array is evidence.
+            const raw = entry.symbolVia[symbol.name];
+            const via = Array.isArray(raw) ? raw : [];
             if (via.length > 0) evidence.push(`"${via.join('", "')}" → ${symbol.kind} ${symbol.name} (${symbol.line}-${symbol.end})`);
           }
           const parts: string[] = [header];

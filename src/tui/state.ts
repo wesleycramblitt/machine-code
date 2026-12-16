@@ -7,6 +7,7 @@
  * Nothing here touches the terminal — this is pure data.
  */
 import type { Layout } from "../paths.js";
+import type { FileHint } from "../map/suggest.js";
 import type { ProviderStatus } from "../models.js";
 import type { RunSummary } from "../state/runs.js";
 import type { ChangeSummary } from "../report/run.js";
@@ -215,6 +216,7 @@ export interface TuiState {
     key: string;
     at: number;
     context: ContextPreview;
+    fileHints: FileHint[];
     policy?: Policy;
     machine?: MachineConfig;
     catalogue: CatalogueDocument | null;

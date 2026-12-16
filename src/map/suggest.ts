@@ -368,7 +368,9 @@ export function suggestTaskFilesFromMap(
       codeHit,
       matched,
       keywords: [...codeTokens, ...proseTokens.filter((raw) => !codeTokens.includes(raw))].slice(0, 8),
-      symbolVia: Object.fromEntries(viaMap),
+      // Null prototype: symbol names like `constructor`/`toString` must not
+      // resolve to inherited functions when a consumer reads via[name].
+      symbolVia: Object.assign(Object.create(null) as Record<string, string[]>, Object.fromEntries(viaMap)),
     };
   });
 
@@ -434,6 +436,14 @@ export interface FileHint {
   citedRanges?: Array<{ start: number; end: number }>;
 }
 
+/** A plain `{}` inherits `constructor`, `toString`, `__proto__`, … as
+ * non-array values. Symbols often carry those names (`toString`, `valueOf`),
+ * so a bare `via[name]` can be a function/object, not a token list. */
+function viaTokens(via: Readonly<Record<string, string[]>>, name: string): string[] {
+  const value = via[name];
+  return Array.isArray(value) ? value : [];
+}
+
 function hintSymbols(
   file: { symbols: MapSymbol[] },
   matched: ReadonlySet<string>,
@@ -448,7 +458,7 @@ function hintSymbols(
     kind: symbol.kind,
     start: symbol.line,
     end: Math.max(symbol.line, symbol.end),
-    via: [...(via[symbol.name] ?? [])],
+    via: [...viaTokens(via, symbol.name)],
   }));
 }
 

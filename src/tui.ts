@@ -109,6 +109,7 @@ import { listReferenceEntries } from "./references/store.js";
 import { changesFor, contextUsage, readContextManifest, relatedRuns, thinkingChunks, touchedPaths, type ChangeSummary, type ThinkingChunk } from "./report/run.js";
 import { artifactPath, listArtifacts, type ArtifactDef } from "./artifacts/registry.js";
 import { readCachedMap, renderMapIndex, symbolCount } from "./map/deterministic.js";
+import { suggestHints, type FileHint } from "./map/suggest.js";
 import { serverAvailable } from "./lsp/index.js";
 
 /* Terminal primitives live in ./tui/format.js; imported above. */
@@ -661,6 +662,7 @@ export async function runTui(): Promise<void> {
     error?: string;
     machine?: MachineConfig;
     policy?: any;
+    fileHints: FileHint[];
   } => {
     const newRunLayout = layout(s.newRunRepo);
     const newRunIssue = s.newrun.item ? findIssue(newRunLayout, s.newrun.item) : null;
@@ -680,7 +682,16 @@ export async function runTui(): Promise<void> {
     ) {
       const statuses = providerStatuses(createModelsCollection());
       const machine = (() => { try { return loadMachineConfig(newRunLayout); } catch { return undefined; } })();
+      // Hint scoring walks the full cached map (~70-130ms on 37k files).
+      // Fold it into the cached preview so typing and navigation never pay
+      // for it on every frame.
+      const cachedMap = readCachedMap(newRunLayout.repoRoot);
+      const suggestionPrompt = s.newrun.prompt.trim() || newRunIssue?.prompt || "";
+      const fileHints = cachedMap
+        ? suggestHints({ map: cachedMap, request: suggestionPrompt, repoRoot: newRunLayout.repoRoot, limit: 3 })
+        : [];
       s.newRunPreviewCache = {
+        fileHints,
         key: previewKey,
         at: Date.now(),
         context: previewContext(newRunLayout, "", {
@@ -723,7 +734,7 @@ export async function runTui(): Promise<void> {
     const context: ContextPreview = { ...base.context, promptChars: previewPrompt.length };
     const machine = base.machine;
     const catalogue = base.catalogue;
-    if (!machine || !catalogue) return { context, error: "configuration/catalogue unavailable", machine };
+    if (!machine || !catalogue) return { context, error: "configuration/catalogue unavailable", machine, fileHints: base.fileHints };
     let resolved;
     try {
       resolved = resolveAgent(newRunLayout, s.newrun.agent, {
@@ -735,10 +746,10 @@ export async function runTui(): Promise<void> {
         verification: newRunIssue?.verification ?? "direct",
       });
     } catch {
-      return { context, error: `unknown agent ${s.newrun.agent}`, machine };
+      return { context, error: `unknown agent ${s.newrun.agent}`, machine, fileHints: base.fileHints };
     }
     const ap = resolved.def;
-    if (!ap) return { context, error: `unknown agent ${s.newrun.agent}`, machine };
+    if (!ap) return { context, error: `unknown agent ${s.newrun.agent}`, machine, fileHints: base.fileHints };
     s.newRunRequiredSkills = [...resolved.def.requiredSkills];
     const toolChars = toolSchemaChars(resolved.def.tools);
     // One selection context for preview: same builder the run uses, so the
@@ -795,6 +806,7 @@ export async function runTui(): Promise<void> {
         error: reasons ? `${result.error} (${reasons})${pin}` : `${result.error}${pin}`,
         machine,
         policy: base.policy,
+        fileHints: base.fileHints,
       };
     }
     return {
@@ -804,6 +816,7 @@ export async function runTui(): Promise<void> {
       estimate: result.estimate,
       machine,
       policy: base.policy,
+      fileHints: base.fileHints,
     };
   };
 

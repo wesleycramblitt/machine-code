@@ -29,7 +29,7 @@ import { contextBudget } from "../../../context/budget.js";
 import { artifactPath, listArtifacts } from "../../../artifacts/registry.js";
 import { listReferenceEntries } from "../../../references/store.js";
 import { readCachedMap } from "../../../map/deterministic.js";
-import { suggestHints, type FileHint } from "../../../map/suggest.js";
+import type { FileHint } from "../../../map/suggest.js";
 import { getExternalMounts } from "../../../external/env.js";
 import { capFor } from "../../../context/preview.js";
 
@@ -117,15 +117,13 @@ export function renderComposer(props: ComposerProps): ComposerFrame {
       .map((artifact) => ({ name: artifact.name, description: artifact.description })),
     referencedToolChars,
   );
+  // readCachedMap is itself memoized per root, so listing files stays cheap.
   const cachedMap = readCachedMap(repoRoot);
   const runIssue = run.item ? findIssue(newRunLayout, run.item) : null;
-  const suggestionPrompt = run.prompt.trim() || runIssue?.prompt || "";
-  // Hints refresh from the prompt every frame: matched terms and the top
-  // symbols per file, so the row already tells the model where to read.
-  // Off means no suggested marks and no auto-seeding for this run.
-  const fileHints: FileHint[] = cachedMap
-    ? suggestHints({ map: cachedMap, request: suggestionPrompt, repoRoot, limit: 3 })
-    : [];
+  // Hint scoring walks the whole cached map (~70-130ms on a 37k-file repo).
+  // It is computed with the rest of the cached preview, never per frame or
+  // per keystroke; the TUI root refreshes it on the preview TTL.
+  const fileHints: FileHint[] = preview.fileHints ?? [];
   const suggestedFiles = new Map(fileHints.map((hint) => [hint.path, hint]));
   const issueItems: ContextPanelItem[] = [];
   // Issue rows always render from the issue tree (slug form), never from

@@ -8,6 +8,7 @@
  * flow back through the frame or the passed-in memo map.
  */
 import type { CatalogueRow } from "../../../catalogue/types.js";
+import type { FileHint } from "../../../map/suggest.js";
 
 import type { MachineConfig, Policy } from "../../../config.js";
 import type { ContextPreview } from "../../../context/preview.js";
@@ -37,6 +38,9 @@ export type ComposerRun = ForkedRunSettings;
 /** Structural preview from the composer's model/context computation. */
 export interface ComposerPreview {
   context: ContextPreview;
+  /** Suggested files/symbols, cached with the rest of the preview: hint
+   * scoring walks the whole cached map and must not run on every keystroke. */
+  fileHints?: FileHint[];
   model?: CatalogueRow;
   fit?: number;
   estimate?: { inputTokens: number; outputTokens: number };
