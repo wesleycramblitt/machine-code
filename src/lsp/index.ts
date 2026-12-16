@@ -6,7 +6,7 @@
  * Every lookup falls back to the deterministic map or rg when a server is
  * missing or over budget.
  */
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { findOnPath } from "../install.js";
 import { LspClient } from "./client.js";
 import {
@@ -67,6 +67,55 @@ process.on("exit", () => {
 });
 
 const availability = new Map<string, boolean>();
+
+/** Read the availability cache without probing. `undefined` means not yet
+ * checked — render paths must use this, never the blocking probe below. */
+export function cachedServerAvailable(language: string): boolean | undefined {
+  const spec = serverForLanguage(language);
+  return spec ? availability.get(spec.id) : false;
+}
+
+/**
+ * Probe a server asynchronously so a cold check never blocks the terminal's
+ * event loop (a --version spawn took ~60ms locally, and can hit the 2s
+ * timeout on a busy machine). Safe to call at startup; the first UI frame
+ * renders a neutral token and later frames pick up the result.
+ */
+export async function warmServerAvailability(language: string): Promise<boolean> {
+  const spec = serverForLanguage(language);
+  if (!spec) return false;
+  const cached = availability.get(spec.id);
+  if (cached !== undefined) return cached;
+  const binary = findOnPath(spec.binaries ?? [spec.binary]);
+  if (!binary) {
+    availability.set(spec.id, false);
+    return false;
+  }
+  const args = spec.versionArgs ?? ["--version"];
+  if (args.length === 0) {
+    availability.set(spec.id, true);
+    return true;
+  }
+  const ok = await new Promise<boolean>((resolve) => {
+    const child = spawn(binary, args, { stdio: "ignore" });
+    let settled = false;
+    const finish = (value: boolean): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const timer = setTimeout(() => {
+      child.kill();
+      // A timeout usually means a server waiting on stdio, not a broken shim.
+      finish(true);
+    }, 2_000);
+    child.on("error", () => finish(false));
+    child.on("exit", (code) => finish(code === 0));
+  });
+  availability.set(spec.id, ok);
+  return ok;
+}
 
 /** Whether the language's server binary is on PATH and actually runs. */
 export function serverAvailable(language: string): boolean {

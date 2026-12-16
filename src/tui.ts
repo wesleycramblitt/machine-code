@@ -110,7 +110,7 @@ import { changesFor, contextUsage, readContextManifest, relatedRuns, thinkingChu
 import { artifactPath, listArtifacts, type ArtifactDef } from "./artifacts/registry.js";
 import { readCachedMap, renderMapIndex, symbolCount } from "./map/deterministic.js";
 import { suggestHints, type FileHint } from "./map/suggest.js";
-import { serverAvailable } from "./lsp/index.js";
+import { cachedServerAvailable, warmServerAvailability } from "./lsp/index.js";
 
 /* Terminal primitives live in ./tui/format.js; imported above. */
 
@@ -138,10 +138,14 @@ interface ChangesCache {
 /** Compact codebase-index health tokens for bottom footers. */
 function mapStatusTokens(root: string): string[] {
   const mapCached = existsSync(join(root, ".machine_code", "local", "cache", "map.json"));
-  const lspReady = serverAvailable("typescript");
+  // Render-time must never spawn/scan for a binary: the availability cache is
+  // warmed asynchronously at startup, so a cold LSP probe cannot stall draw.
+  const lspReady = cachedServerAvailable("typescript");
   return [
     `${mapCached ? G : Y}MAP${mapCached ? "✓" : "✗"}${R}`,
-    `${lspReady ? G : GR}LSP${lspReady ? "✓" : "✗"}${R}`,
+    lspReady === undefined
+      ? `${GR}LSP?${R}`
+      : `${lspReady ? G : GR}LSP${lspReady ? "✓" : "✗"}${R}`,
   ];
 }
 
@@ -2127,6 +2131,11 @@ export async function runTui(): Promise<void> {
     draw();
   };
   void drawWithPicker;
+
+  // Warm the LSP footer token asynchronously. Forcing a synchronous probe in
+  // the first draw blocked navigation on a cold start (60ms locally, up to
+  // the 2s probe timeout on a busy machine).
+  void warmServerAvailability("typescript");
 
   // No automatic availability probe timer: probes are manual evidence only.
   process.stdout.on("resize", draw);
