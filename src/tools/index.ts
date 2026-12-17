@@ -2060,8 +2060,8 @@ export function commandTool(ctx: ToolContext): AgentTool<typeof CommandParams> {
         // curation is not worktree mutation, so issue:write is enough even
         // when code:write (allowMutations) is absent. Docs deletion is
         // worktree mutation: only code:write holders (engineer) may do it.
-        if (params.name === "issue:delete" && !(issueWrite && codeWrite)) {
-          return fail(`issue:delete is human-only; no role may call it in normal work`);
+        if (params.name === "issue:delete" && !issueWrite) {
+          return fail(`issue:delete requires issue:write; architect role may call it`);
         }
         // Repo-root scripts are the operational surface, not gates (see the
         // gate:* refusal above). Only code:write holders (engineer, sudo)

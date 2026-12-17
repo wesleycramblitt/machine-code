@@ -10,6 +10,16 @@ import { contentHash } from "./symbol-map.js";
 import type { Ref } from "./state.js";
 import { editRange, excerpt, inline, lineCount, str, textOf, toolCalls } from "./text.js";
 
+/** Issue commands that mutate the issue set: tracked as change facts so they
+ * appear in the run-state "Changes:" block every turn. */
+const ISSUE_CHANGE_COMMANDS = new Set(["issue:create", "issue:update", "issue:delete"]);
+
+/** Extracts the issue file path from an issue command result text. */
+const issuePathFromResult = (text: string): string | null => {
+  const match = /(?:created|updated|deleted) (\.machine_code\/issues\/[^\s]+)/.exec(text);
+  return match && match[1] ? match[1] : null;
+};
+
 export interface IngestHost {
   repoRoot?: string;
   symbols: SymbolMap;
@@ -177,6 +187,21 @@ export function ingestTurn(
         commandName = str(args.name) ?? "command";
         host.addCommandFact(commandName, message.isError !== true, turn, excerpt(resultText));
         verified = true;
+        // Issue curation is not worktree mutation, but it IS a run change:
+        // record create/update/delete as change facts so they show up in the
+        // run-state "Changes:" block every turn — the architect sees exactly
+        // what it changed without taking notes (notes are for semantic memory).
+        if (!message.isError && ISSUE_CHANGE_COMMANDS.has(commandName)) {
+          const issuePath = issuePathFromResult(resultText);
+          if (issuePath) {
+            const ref: Ref = { path: issuePath };
+            host.addChangeFact(issuePath, ref, turn, resultText, {
+              ...actor,
+              tool: commandName,
+              detail: resultText,
+            });
+          }
+        }
       } else if (toolName === "ask") {
         // Asked-and-answered scope decisions must survive the 2-turn
         // transcript window even when the model never writes the note the

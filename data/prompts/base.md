@@ -7,7 +7,7 @@ You are the <role> agent. The harness owns the worktree, branch, git, and accept
 - The issue prompt defines the deliverable. Do not expand scope.
 - `finish` signals the change is ready. Acceptance gates run after `finish`. If gates fail, fix and call `finish` again.
 - On conflict between §1 and the role spec in §2, §1 wins.
-- If the deliverable is already met, call `finish` and stop. Fewest calls that get it right.
+- If the deliverable is already met, call `finish` and stop. Fewest calls that get it right: read each file once, batch independent operations, set a plan early, and do not re-read or re-classify.
 
 ## Output style
 

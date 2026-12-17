@@ -50,6 +50,16 @@ const InspectParams = Type.Object({
   glob: Type.Optional(Type.String({
     description: "Content-search filter: only files matching this glob (e.g. *.java, Workspace/java/**). Use it before a repo-wide regex.",
   })),
+  /** Multiple file paths, symbol names, or path:line anchors to read in one call.
+   * Each entry returns its own numbered result block. Use this instead of calling
+   * inspect repeatedly for different files — one call instead of N. Regex and
+   * keyword search are not supported in batch mode; use single `query` for those.
+   */
+  queries: Type.Optional(
+    Type.Array(Type.String(), {
+      description: "Multiple file paths, symbol names, or path:line anchors to read in one call.",
+    }),
+  ),
 });
 
 type Params = Static<typeof InspectParams>;
@@ -474,7 +484,8 @@ export function inspectTool(ctx: ToolContext): AgentTool<typeof InspectParams> {
       "Use detail=outline for signatures, summary (default) for matched bodies, full for capped bodies; " +
       "offset/limit/around/symbol page a file. This replaces read and search — do not page with offset unless paging. " +
       "A declared readonly mount is read as external/<mount>/<path>; query external lists them with their sources. " +
-      "On a large repo scope a regex with glob or path; a broad result returns the folders and the glob to retry with.",
+      "On a large repo scope a regex with glob or path; a broad result returns the folders and the glob to retry with. " +
+      "Batch: pass `queries` (an array of file paths) to read several files in one call.",
     parameters: InspectParams,
     prepareArguments: (args) => legacyToQuery(cleanInspectArgs(args as Record<string, unknown>) as Params) as Static<typeof InspectParams>,
     async execute(_id, raw: Static<typeof InspectParams>) {
@@ -483,6 +494,36 @@ export function inspectTool(ctx: ToolContext): AgentTool<typeof InspectParams> {
         return fail(
           "inspect does not search the reference store. Use `command {action:'run', name:'reference:find', args:{query}}` for references, or pass a file path/symbol to inspect.",
         );
+      }
+      // Batch mode: read multiple files/symbols in one call instead of N calls.
+      const queries = params.queries;
+      if (queries && queries.length > 0) {
+        const results: string[] = [];
+        for (const q of queries) {
+          const queryRel = q.trim();
+          try {
+            const abs = resolveWithin(ctx.root, queryRel);
+            if (!existsSync(abs)) {
+              results.push(`<inspect query="${q}" mode="error">\nfile not found: ${queryRel}\n</inspect>`);
+              continue;
+            }
+            if (statSync(abs).isDirectory()) {
+              results.push(`<inspect query="${q}" mode="error">\nfolder, not a file: ${queryRel}\n</inspect>`);
+              continue;
+            }
+            if (isBinaryFile(abs)) {
+              results.push(`<inspect query="${q}" mode="error">\nrefusing to read binary file: ${queryRel}\n</inspect>`);
+              continue;
+            }
+            const source = readFileSync(abs, "utf8");
+            const lines = source.split("\n");
+            const text = numberLinesCapped(lines, 1, lines.length, Number.MAX_SAFE_INTEGER).text;
+            results.push(`<inspect query="${q}" mode="file" match="path">\n### ${queryRel}: 1-${lines.length} of ${lines.length} lines\n${text}\n</inspect>`);
+          } catch (error) {
+            results.push(`<inspect query="${q}" mode="error">\n${error instanceof Error ? error.message : String(error)}\n</inspect>`);
+          }
+        }
+        return ok(results.join("\n\n"));
       }
       const query = (params.query ?? "").trim();
       if (!query) {

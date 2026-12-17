@@ -1,15 +1,16 @@
 /**
- * machine_code — issue commands: list, show, create, update (delete is human-only).
+ * machine_code — issue commands: list, show, create, update, delete.
  *
- * Agents create and change issues only through issue:create and issue:update
- * (issue:delete is human-only). The handlers reuse the plan layer (writeIssue,
- * updateIssueContents, updateIssueMeta, moveIssue) and accept only legal
- * directories computed by issueDir. Raw write/edit tools must not target
- * .machine_code/issues/ paths directly. Issues are local-only and never
- * committed.
+ * Agents create, change, and delete issues only through issue:create,
+ * issue:update, and issue:delete. The handlers reuse the plan layer
+ * (writeIssue, updateIssueContents, updateIssueMeta, moveIssue, rmIssue)
+ * and accept only legal directories computed by issueDir. Raw write/edit
+ * tools must not target .machine_code/issues/ paths directly. Issues are
+ * local-only and never committed.
  *
- * Roles: architect may call issue:create and issue:update. Engineer and reference must not
- * call issue:create, issue:update, or issue:delete.
+ * Roles: architect may call issue:create, issue:update, and issue:delete.
+ * Engineer and reference must not call issue:create, issue:update, or
+ * issue:delete.
  *
  * Remote authoring: passing `mount` targets a mounted repo (a `mounts.toml`
  * entry that is a git repo with a `.machine_code/` tree). issue:list
@@ -605,7 +606,7 @@ export function issueCommands(root: string): CommandSpec[] {
     {
       name: "issue:delete",
       description:
-        "Delete one issue file. Neither architect nor engineer roles may call this in normal work. Rejects bad paths.",
+        "Delete one issue file. Architect role may call this; issue curation is not worktree mutation. Rejects bad paths.",
       binary: "fs",
       args: () => [],
       schema: {

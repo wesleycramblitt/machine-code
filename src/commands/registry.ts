@@ -205,7 +205,7 @@ const SPECS: CommandSpec[] = [
       const target = commandPath(ctx.root, path);
       if ("error" in target) return { text: target.error, isError: true };
       if (target.rel === ".machine_code/issues" || target.rel.startsWith(".machine_code/issues/")) {
-        return { text: `raw .machine_code/issues/ mutation is forbidden; use issue:create or issue:update (issue:delete is human-only)`, isError: true };
+        return { text: `raw .machine_code/issues/ mutation is forbidden; use issue:create, issue:update, or issue:delete (architect-curated)`, isError: true };
       }
       if (existsSync(target.abs)) {
         return statSync(target.abs).isDirectory()
@@ -237,7 +237,7 @@ const SPECS: CommandSpec[] = [
       if ("error" in src) return { text: src.error, isError: true };
       if ("error" in dst) return { text: dst.error, isError: true };
       if (src.rel === ".machine_code/issues" || src.rel.startsWith(".machine_code/issues/") || dst.rel === ".machine_code/issues" || dst.rel.startsWith(".machine_code/issues/")) {
-        return { text: `raw .machine_code/issues/ mutation is forbidden; use issue:create or issue:update (issue:delete is human-only)`, isError: true };
+        return { text: `raw .machine_code/issues/ mutation is forbidden; use issue:create, issue:update, or issue:delete (architect-curated)`, isError: true };
       }
       if (!existsSync(src.abs)) return { text: `source does not exist: ${src.rel}`, isError: true };
       if (existsSync(dst.abs) && !asBool(args.force)) {
@@ -276,7 +276,7 @@ const SPECS: CommandSpec[] = [
       if ("error" in src) return { text: src.error, isError: true };
       if ("error" in dst) return { text: dst.error, isError: true };
       if (src.rel === ".machine_code/issues" || src.rel.startsWith(".machine_code/issues/") || dst.rel === ".machine_code/issues" || dst.rel.startsWith(".machine_code/issues/")) {
-        return { text: `raw .machine_code/issues/ mutation is forbidden; use issue:create or issue:update (issue:delete is human-only)`, isError: true };
+        return { text: `raw .machine_code/issues/ mutation is forbidden; use issue:create, issue:update, or issue:delete (architect-curated)`, isError: true };
       }
       if (!existsSync(src.abs)) return { text: `source does not exist: ${src.rel}`, isError: true };
       const source = statSync(src.abs);
@@ -306,11 +306,11 @@ const SPECS: CommandSpec[] = [
   },
   {
     name: "core:delete",
-    description: "Delete a file or directory inside the worktree (typed; no shell). Directories require recursive=true.",
+    description: "Delete one or more files or directories inside the worktree (typed; no shell). Pass a JSON array of paths to delete many at once. Directories require recursive=true.",
     binary: "fs",
     args: () => [],
     schema: {
-      path: { type: "string", required: true, description: "Path to delete." },
+      path: { type: "string", required: true, description: "Path to delete, or a JSON array of paths to delete." },
       recursive: { type: "boolean", description: "Required when deleting a directory." },
     },
     readonly: false,
@@ -318,19 +318,37 @@ const SPECS: CommandSpec[] = [
     handler: async (args, ctx) => {
       const path = asPath(args.path);
       if (!path) return { text: "core:delete requires path", isError: true };
-      const target = commandPath(ctx.root, path);
-      if ("error" in target) return { text: target.error, isError: true };
-      if (target.rel === ".machine_code/issues" || target.rel.startsWith(".machine_code/issues/")) {
-        return { text: `raw .machine_code/issues/ mutation is forbidden; use issue:create or issue:update (issue:delete is human-only)`, isError: true };
+
+      let targets: string[];
+      try {
+        const parsed = JSON.parse(path);
+        if (!Array.isArray(parsed) || !parsed.every((t) => typeof t === "string")) {
+          return { text: "core:delete path must be a string or a JSON array of strings", isError: true };
+        }
+        targets = parsed;
+      } catch {
+        targets = [path];
       }
-      if (!existsSync(target.abs)) return { text: `path does not exist: ${target.rel}`, isError: true };
-      const stat = statSync(target.abs);
+
       const recursive = asBool(args.recursive);
-      if (stat.isDirectory() && !recursive) {
-        return { text: `deleting a directory requires recursive=true: ${target.rel}`, isError: true };
+      const results: string[] = [];
+      for (const targetRel of targets) {
+        const target = commandPath(ctx.root, targetRel);
+        if ("error" in target) { results.push(`error: ${target.error}`); continue; }
+        if (target.rel === ".machine_code/issues" || target.rel.startsWith(".machine_code/issues/")) {
+          results.push(`forbidden: ${target.rel}`);
+          continue;
+        }
+        if (!existsSync(target.abs)) { results.push(`does not exist: ${target.rel}`); continue; }
+        const stat = statSync(target.abs);
+        if (stat.isDirectory() && !recursive) {
+          results.push(`directory requires recursive=true: ${target.rel}`);
+          continue;
+        }
+        rmSync(target.abs, { recursive, force: false });
+        results.push(`deleted ${target.rel}`);
       }
-      rmSync(target.abs, { recursive, force: false });
-      return { text: `deleted ${target.rel}`, isError: false };
+      return { text: results.join("\n"), isError: false };
     },
   },
 ];
