@@ -9,7 +9,7 @@
 import { cpSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { runProc } from "../proc.js";
-import { gateCommand } from "../gates-config.js";
+import { gateCommand, gateKeys } from "../gates-config.js";
 import { COMMAND_CAP_BYTES, capText, isSecretPath, resolveWithin, toRelative } from "../tools/safety.js";
 import { issueCommands } from "./issues.js";
 import { referenceCommands } from "./reference.js";
@@ -83,8 +83,9 @@ function asGitRef(value: unknown): string | undefined {
 /** Gates declared in the nested repo's gates.toml. The command text is raw
  * shell, run with `sh -c` from the repo root. Missing/empty commands are
  * skipped by the runner (verify.ts) before dispatch, so the handler only sees
- * a real command. No Makefile is consulted. */
-function gateSpec(key: "build" | "test"): CommandSpec {
+ * a real command. Any `[gates]` key becomes `gate:<key>`, so a repo can add
+ * its own (lint, typecheck, …) and list it in an issue's acceptance. */
+function gateSpec(key: string): CommandSpec {
   return {
     name: `gate:${key}`,
     description: `Run the \`${key}\` gate from .machine_code/gates.toml (shell text, from the repo root).`,
@@ -105,6 +106,8 @@ function gateSpec(key: "build" | "test"): CommandSpec {
   };
 }
 
+/** Always present so an issue's `gate:build`/`gate:test` resolves even when
+ * the repo configures neither; custom keys are added per repo below. */
 const GATE_COMMANDS: CommandSpec[] = [gateSpec("build"), gateSpec("test")];
 
 const SPECS: CommandSpec[] = [
@@ -593,5 +596,7 @@ export function allCommands(
   if (options.scriptsRoot) {
     for (const [k, v] of scriptCommands(options.scriptsRoot)) out.set(k, v);
   }
+  // Repo-defined gates: `gate:<key>` for every configured key.
+  for (const key of gateKeys(layout.repoRoot)) out.set(`gate:${key}`, gateSpec(key));
   return out;
 }

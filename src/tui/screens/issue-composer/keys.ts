@@ -14,6 +14,7 @@ const PRIORITY_CYCLE = ["low", "medium", "high"] as const;
 function setField(s: NewIssueSettings, field: string, value: string): void {
   switch (field) {
     case "acceptance": s.acceptance = value; break;
+    case "post": s.post = value; break;
     case "tags": s.tags = value; break;
     case "depends": s.depends = value; break;
     case "files": s.files = value; break;
@@ -25,6 +26,7 @@ function setField(s: NewIssueSettings, field: string, value: string): void {
 function getField(s: NewIssueSettings, field: string): string {
   switch (field) {
     case "acceptance": return s.acceptance;
+    case "post": return s.post;
     case "tags": return s.tags;
     case "depends": return s.depends;
     case "files": return s.files;
@@ -114,7 +116,7 @@ export function handleIssueComposerKeys(s: TuiState, ctx: KeyServices, data: str
   // ── Normal mode ──
   if (data === ":") { s.newIssueColon = true; ctx.draw(); return true; }
   if (data === "\x1b") {
-    if (s.newIssue.prompt.trim() || s.newIssue.tags.trim() || s.newIssue.keywords.trim() || s.newIssue.depends.trim() || s.newIssue.files.trim() || s.newIssue.acceptance.trim()) {
+    if (s.newIssue.prompt.trim() || s.newIssue.tags.trim() || s.newIssue.keywords.trim() || s.newIssue.depends.trim() || s.newIssue.files.trim() || s.newIssue.acceptance.trim() || s.newIssue.post.trim()) {
       s.newIssueConfirm = true;
       ctx.notify("discard unsaved issue? press y to discard and exit, esc to stay");
     } else {
@@ -133,6 +135,9 @@ export function handleIssueComposerKeys(s: TuiState, ctx: KeyServices, data: str
     s.newIssue.kind = KIND_CYCLE[(idx + 1) % KIND_CYCLE.length]!;
     s.newIssue.verification = "direct";
     s.newIssue.acceptance = defaultAcceptance(s.newIssue.kind, "direct");
+    // Ideas and references never merge implementation work: post scripts
+    // belong on the features/bugs they produce.
+    if (s.newIssue.kind === "ideas" || s.newIssue.kind === "references") s.newIssue.post = "";
     ctx.notify(`kind: ${s.newIssue.kind}`);
     ctx.draw();
     return true;
@@ -190,6 +195,14 @@ export function handleIssueComposerKeys(s: TuiState, ctx: KeyServices, data: str
     s.newIssue.verification = cycle[(idx + 1) % cycle.length]!;
     s.newIssue.acceptance = defaultAcceptance(s.newIssue.kind, s.newIssue.verification);
     ctx.notify(`verification: ${s.newIssue.verification}`);
+    ctx.draw();
+    return true;
+  }
+  if (data === "s" && s.newIssue.kind !== "ideas" && s.newIssue.kind !== "references") {
+    s.newIssueFieldEdit = "post";
+    s.newIssueFieldUndo = s.newIssue.post;
+    s.newIssueFieldCursor = s.newIssue.post.length;
+    ctx.notify("edit post-merge scripts: script:<name> [args], comma separated; Enter to confirm, Esc to cancel");
     ctx.draw();
     return true;
   }

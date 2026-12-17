@@ -136,6 +136,32 @@ describe("post-merge scripts", () => {
     }
   });
 
+  it("refuses an untrusted post script instead of running it", async () => {
+    const root = repo();
+    try {
+      const l = layout(root);
+      // Remove Trust for sync.sh: the post script must not execute.
+      writeFileSync(
+        join(root, ".machine_code", "allowed_scripts.toml"),
+        '[[script]]\npath = "scripts/gen.sh"\n',
+        "utf8",
+      );
+      writeIssue(l, {
+        kind: "features",
+        slug: "post-untrusted",
+        prompt: "x".repeat(240),
+        post: ["script:sync"],
+      });
+      const outcome = await runIssuePostScripts(l, findIssue(l, "post-untrusted"));
+      assert.equal(outcome.ran, true);
+      assert.equal(outcome.passed, false);
+      assert.match(outcome.results[0].output, /blocked/);
+      assert.ok(!existsSync(join(root, "synced.txt")));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("never runs post scripts for ideas", async () => {
     const root = repo();
     try {

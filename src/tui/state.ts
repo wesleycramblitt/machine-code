@@ -48,6 +48,8 @@ export interface NewIssueSettings {
   files: string;
   /** Comma-separated keywords. */
   keywords: string;
+  /** Comma-separated post-merge scripts (`script:<name> [args]`). */
+  post: string;
   verification: "direct" | "verified";
   review: "none" | "human";
   /** Prompt text (issue body). */
@@ -375,6 +377,7 @@ export function createTuiState(repoRoot: string): TuiState {
       depends: "",
       files: "",
       keywords: "",
+      post: "",
       verification: "direct",
       review: "none",
       prompt: "",

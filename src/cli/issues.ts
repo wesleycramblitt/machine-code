@@ -119,7 +119,7 @@ export async function cmdIssue(argv: string[]): Promise<number> {
   if (sub === "create" || sub === "new") {
     const kindArg = positional[1];
     const slugArg = positional[2];
-    if (!kindArg || !slugArg) fail('usage: machine_code issue create <ideas|features|bugs|references> <slug> "<prompt>" [--priority low|medium|high] [--review none|human] [--verification direct|verified] [--depends a,b] [--files path,glob] [--tags a,b] [--acceptance a,b] [--status <dir>]');
+    if (!kindArg || !slugArg) fail('usage: machine_code issue create <ideas|features|bugs|references> <slug> "<prompt>" [--priority low|medium|high] [--review none|human] [--verification direct|verified] [--depends a,b] [--files path,glob] [--tags a,b] [--acceptance a,b] [--post "script:name args,..."] [--status <dir>]');
     const kind = parseKind(kindArg);
     if (!kind) fail(`unknown kind ${JSON.stringify(kindArg)}; use ideas|features|bugs|references`);
     const slug = slugify(slugArg);
@@ -144,6 +144,7 @@ export async function cmdIssue(argv: string[]): Promise<number> {
       ...(flags.get("files") ? { files: flags.get("files")!.split(",").map((e) => e.trim()).filter(Boolean) } : {}),
       ...(flags.get("tags") ? { tags: flags.get("tags")!.split(",").map((e) => e.trim()) } : {}),
       ...(flags.get("acceptance") ? { acceptance: flags.get("acceptance")!.split(",").map((e) => e.trim()).filter(Boolean) } : {}),
+      ...(flags.get("post") ? { post: flags.get("post")!.split(",").map((e) => e.trim()).filter(Boolean) } : {}),
       review: reviewFlag as "none" | "human",
     });
     process.stdout.write(`created ${issue.rel}\n`);

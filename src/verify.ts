@@ -23,11 +23,8 @@ export interface GateResult {
 }
 
 /** A gate absent from gates.toml has nothing to run: a fresh/small repo should
- * still complete. Keys map the gate command name to its gates.toml key. */
-const GATE_KEYS: Record<string, "build" | "test"> = {
-  "gate:build": "build",
-  "gate:test": "test",
-};
+ * still complete. Applies to builtin and custom gates alike. */
+const GATE_PREFIX = "gate:";
 
 export interface GateResolution {
   gates: GateSpec[];
@@ -161,7 +158,7 @@ export async function runGates(
     // A build/test gate with no command in gates.toml succeeds with a warning:
     // there is no gate surface to run, and failing would block every small or
     // new repo that has not configured one yet.
-    const gateKey = GATE_KEYS[gate.command];
+    const gateKey = gate.command.startsWith(GATE_PREFIX) ? gate.command.slice(GATE_PREFIX.length) : undefined;
     if (gateKey && !gateCommand(ctx.repoRoot ?? ctx.root, gateKey)) {
       const warning = `${gate.command}: skipped, no ${gateKey} command in gates.toml`;
       results.push({

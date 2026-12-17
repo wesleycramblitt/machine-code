@@ -61,6 +61,9 @@ export function renderIssueComposer(props: IssueComposerProps): IssueComposerFra
   above.push(fieldLine("f", "Files", settings.files, fieldEdit === "files" ? fieldCursor : null, cols));
   above.push(fieldLine("a", "Acceptance Gates", settings.acceptance, fieldEdit === "acceptance" ? fieldCursor : null, cols));
   if (settings.kind !== "ideas" && settings.kind !== "references") {
+    above.push(fieldLine("s", "Post Scripts", settings.post, fieldEdit === "post" ? fieldCursor : null, cols));
+  }
+  if (settings.kind !== "ideas" && settings.kind !== "references") {
     const verLabel = settings.verification.charAt(0).toUpperCase() + settings.verification.slice(1);
     above.push(fieldLine("v", "Verification", verLabel, fieldEdit === "verification" ? fieldCursor : null, cols));
   }

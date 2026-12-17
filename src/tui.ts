@@ -403,6 +403,7 @@ export async function runTui(): Promise<void> {
       depends: "",
       files: "",
       keywords: "",
+      post: "",
       verification: "direct",
       review: "none",
       prompt: "",
@@ -421,6 +422,7 @@ export async function runTui(): Promise<void> {
           depends: (seed.depends ?? []).join(", "),
           files: (seed.files ?? []).join(", "),
           keywords: (seed.keywords ?? []).join(", "),
+          post: (seed.post ?? []).join(", "),
           verification,
           review: seed.review === "human" ? "human" : "none",
           prompt: seed.prompt ?? "",
@@ -452,6 +454,7 @@ export async function runTui(): Promise<void> {
       depends: (issue.depends ?? []).join(", "),
       files: (issue.files ?? []).join(", "),
       keywords: (issue.keywords ?? []).join(", "),
+      post: (issue.post ?? []).join(", "),
       verification,
       review: issue.review === "human" ? "human" : "none",
       prompt: issue.prompt ?? "",
@@ -964,6 +967,7 @@ export async function runTui(): Promise<void> {
     const depends = parseCsv(s.newIssue.depends);
     const files = parseCsv(s.newIssue.files);
     const keywords = parseCsv(s.newIssue.keywords);
+    const post = parseCsv(s.newIssue.post);
     const editTarget = s.newIssueEdit;
     if (editTarget) {
       try {
@@ -975,6 +979,7 @@ export async function runTui(): Promise<void> {
           files,
           acceptance,
           keywords,
+          post,
           verification: s.newIssue.verification,
           review: s.newIssue.review,
         });
@@ -1011,10 +1016,11 @@ export async function runTui(): Promise<void> {
         ...(files.length > 0 ? { files } : {}),
         ...(acceptance.length > 0 ? { acceptance } : {}),
         ...(keywords.length > 0 ? { keywords } : {}),
+        ...(post.length > 0 ? { post } : {}),
         verification: s.newIssue.verification,
         ...(s.newIssue.review === "human" ? { review: "human" as const } : {}),
       });
-      // Issues are local-only; no commit.
+      // writeIssue commits the file into the nested repo.
       s.screen = "list";
       notify(`issue ${slug} created`);
       draw();

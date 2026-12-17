@@ -433,7 +433,16 @@ Two different contracts live here:
   constraints. `review: agent` asks an independent agent to judge that
   definition; `review: human` leaves the merge decision to a person.
 
-Acceptance commands name gates: `gate:build` and `gate:test`, backed by `.machine_code/gates.toml` in the nested repo (values are shell text run with `sh -c` from the repo root). Stored `script:build`/`script:test` and `make:build`/`make:test` names normalize to them. A gate with no configured command has no gate surface: it passes with a warning (`skipped, no build command in gates.toml`) instead of failing.
+Acceptance commands name gates. Every key under `[gates]` in `.machine_code/gates.toml` becomes `gate:<key>` — shell text run with `sh -c` from the repo root — so `build` and `test` are only the conventional pair:
+
+```toml
+[gates]
+build = "npm run build"
+test = "npm test"
+lint = "npm run lint"      # custom: acceptance: gate:build, gate:lint
+```
+
+An issue lists whichever gates prove its work. A gate with no configured command has no gate surface: it passes with a warning (`skipped, no lint command in gates.toml`) instead of failing.
 
 ### Scripts, gates, and verification modes
 
@@ -455,15 +464,14 @@ sudo) may run scripts themselves with an argv vector
 read-only roles may not. From the engineer's side scripts are a speed
 surface — streamlined builds and code/asset generation in one call —
 and engineers are encouraged to create a reusable script when a process
-is likely to repeat (the worktree version takes effect next run, after
-merge). Scripts have no wall-clock timeout: foreground
+is likely to repeat (commit it; a run executes the committed copy).
+Scripts have no wall-clock timeout: foreground
 runs block until exit, and `background: true` starts a script detached,
 returning a process id to manage with the `process:list`,
 `process:logs`, `process:wait`, and `process:kill` commands — the same
 shape other coding agents use for long builds and generations. Scripts
-are not gates: acceptance gates are `gate:build`/`gate:test` from
-`.machine_code/gates.toml`, which stored `script:build`/`script:test`
-acceptance names normalize to. Scripts must be listed in
+are not gates: acceptance gates are `gate:*` from
+`.machine_code/gates.toml`. Scripts must be listed in
 `.machine_code/allowed_scripts.toml` (Trust) or allowed once from the
 composer; everything else is blocked. The runner executes gates after
 `finish`; models cannot run `gate:*` mid-run.
@@ -474,7 +482,11 @@ after that issue's branch merges, in order, stopping at the first
 failure (which parks the issue blocked with the failure recorded;
 `regates`/re-approve retries them). Post scripts are work that must
 always run after this issue's changes land — they complement, and never
-replace, scripts the engineer creates and runs for its own work.
+replace, scripts the engineer creates and runs for its own work. The
+issue composer edits them with `s` (features/bugs only), `machine_code
+issue create` with `--post`, and a post script must be Trusted in
+`allowed_scripts.toml` like any other script; otherwise it fails as
+blocked rather than running.
 
 An issue carries `verification: direct|verified`:
 

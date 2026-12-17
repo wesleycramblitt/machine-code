@@ -238,12 +238,17 @@ committed blob. An uncommitted script edit refuses to run with a
 commit-it-first message. Scripts export `MC_WORKTREE` (the run tree) and
 `MC_ROOT` (the main checkout).
 
-Acceptance gates are separate: `gate:build` and `gate:test` come from
-`.machine_code/gates.toml`, whose values are shell text run with `sh -c`
-from the repo root. Stored `script:build`/`script:test` and
-`make:build`/`make:test` names normalize to them. A gate with no configured
-command passes with a warning (`skipped, no <key> command in gates.toml`)
-rather than failing.
+Acceptance gates are separate: every `[gates]` key in
+`.machine_code/gates.toml` becomes `gate:<key>`, whose value is shell text
+run with `sh -c` from the repo root. `build`/`test` are the conventional
+pair; add `lint`, `typecheck`, or anything else and list it in the issue's
+`acceptance:`. A gate with no configured command passes with a warning
+(`skipped, no <key> command in gates.toml`) rather than failing.
+
+Post-merge scripts (`post:` on an issue) run on the main checkout after the
+merge; the issue composer edits them with `s`, and `issue create --post`
+accepts them on the CLI. They are ordinary scripts and must be Trusted in
+`allowed_scripts.toml`.
 
 ```bash
 scripts/build.sh        # npm run build (tsc + chmod dist/cli.js)

@@ -16,6 +16,8 @@ export interface IssueComposerProps extends Viewport {
     depends: string;
     files: string;
     keywords: string;
+    /** Comma-separated post-merge scripts (`script:<name> [args]`). */
+    post: string;
     verification: "direct" | "verified";
     review: "none" | "human";
     prompt: string;
