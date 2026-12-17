@@ -37,7 +37,7 @@ function getField(s: NewIssueSettings, field: string): string {
 export function defaultAcceptance(kind: string, verification: string): string {
   if (kind === "ideas") return "issue-curation:verify";
   if (kind === "references") return "reference:verify";
-  return verification === "verified" ? "script:build, script:test" : "script:build";
+  return verification === "verified" ? "gate:build, gate:test" : "gate:build";
 }
 
 export function handleIssueComposerKeys(s: TuiState, ctx: KeyServices, data: string): boolean {

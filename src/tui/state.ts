@@ -371,7 +371,7 @@ export function createTuiState(repoRoot: string): TuiState {
     newIssue: {
       kind: "features",
       priority: "medium",
-      acceptance: "script:build",
+      acceptance: "gate:build",
       tags: "",
       depends: "",
       files: "",
