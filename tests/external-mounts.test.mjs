@@ -1,6 +1,6 @@
 /**
  * Mounts are declared in TOML:
- *   <repo>/mounts.toml           tracked, repo defaults
+ *   <repo>/.machine_code/mounts.toml   tracked, repo defaults
  *   ~/.machine_code/mounts.toml  machine-local overrides and extras
  * Legacy `external/*.md` descriptors stay readable during migration.
  *
@@ -28,7 +28,8 @@ function repo(prefix = "mc-mounts-") {
 }
 
 function config(root, body) {
-  writeFileSync(join(root, "mounts.toml"), body, "utf8");
+  mkdirSync(join(root, ".machine_code"), { recursive: true });
+  writeFileSync(join(root, ".machine_code", "mounts.toml"), body, "utf8");
 }
 
 function machineConfig(body) {

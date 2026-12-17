@@ -43,8 +43,8 @@ node dist/cli.js issue run <idea-slug>
 # engineer one issue in an isolated mc/<slug> worktree
 node dist/cli.js build <slug>
 
-# build todo issues by priority/dependency, then merge
-node dist/cli.js batch --auto-approve
+# merge a finished issue after its gates pass
+node dist/cli.js approve <slug>
 
 # agent configuration (preset + explicit overrides)
 node dist/cli.js run --agent research --ambiguity strict "scope the thermal model work"
@@ -335,20 +335,17 @@ machine_code processes <run-id>
 machine_code processes logs <run-id> p-0001
 machine_code processes kill <run-id> p-0001   # or: all
 
-# dependency-ordered waves, then parallel builds
-machine_code batch --dry-run
-machine_code batch --max-parallel 4
-machine_code batch --auto-approve   # merge gates-gated issues; human-gated never auto-merge
+# one issue at a time, or let the orchestrator page pick workers
+machine_code build <slug>
 ```
 
-`batch` plans priority/dependency-ordered waves over `.machine_code/issues/` and builds todo
-issues in parallel child processes. Each build runs in an isolated
-`mc/<slug>` worktree, executes the issue's `verify` gates, and — when the
-issue's `review` value is `agent` — an independent Review run. `--dry-run`
-prints the waves without building. `batch --auto-approve` merges only issues
-that reached `done/`: `review = "none"` after gates pass, `agent` only after a
-passing Review verdict. `human` issues are never auto-merged — approve them by
-hand.
+Build one issue per `build`; the TUI orchestrator (`o`) can keep several
+readiness-ordered workers busy. Each build runs in an isolated
+`mc/<slug>` worktree, executes the issue's acceptance gates, and — when the
+issue's `review` value is `agent` — an independent Review run. The
+orchestrator merges only issues that reached `done/`: `review = "none"` after
+gates pass, `agent` only after a passing Review verdict. `human` issues are
+never auto-merged — approve them by hand.
 
 ```bash
 machine_code approve <slug>   # merge mc/<slug> into main
@@ -356,8 +353,8 @@ machine_code approve <slug>   # merge mc/<slug> into main
 
 `approve` merges the `mc/<slug>` branch, moves the issue to `done/`, and
 commits on main. From the TUI, open an issue and press `n` to start the run it
-needs, `v` to review it in the engineer's worktree, `o` to orchestrate the
-batch, `b` to build, `a` to approve, and `d` to delete.
+needs, `v` to review it in the engineer's worktree, `o` to orchestrate,
+`b` to build, `a` to approve, and `d` to delete.
 
 Press `D` on a run row or run detail to delete that run record, its worktree
 when unshared, and its branch when unshared. Branches shared with another run
@@ -376,18 +373,18 @@ same supervisor.
 
 Builds run the Engineer directly: one isolated worktree, gates, independent
 Review when the issue asks for it, then commit. Roles declare no orchestration
-modes, and there is no delegation layer beyond `batch` spawning parallel
-`build` children.
+modes, and there is no delegation layer beyond the orchestrator spawning
+parallel `build` children.
 
 ### Issue lifecycle
 
-`batch` is the right path for a ready set of issues. The single-issue commands
-are the same lifecycle one issue at a time, with a human decision between build
-and merge.
+The single-issue commands are the lifecycle one issue at a time, with a human
+decision between build and merge; the TUI orchestrator runs the same lifecycle
+for a ready set.
 
 ```bash
 machine_code issue list
-machine_code issue create features <slug> "do the thing" --verify script:build
+machine_code issue create features <slug> "do the thing" --acceptance gate:build
 machine_code build <slug> [--review]
 machine_code approve <slug>   # merge mc/<slug> into main
 machine_code delete <slug>
@@ -534,9 +531,10 @@ resolved agent system prompt being previewed; like core tools it is fixed and
 cannot be switched off. Every subtab supports `/` filtering and `j/k`
 scrolling.
 
-Readonly external mounts are declared in the repo-root **`mounts.toml`**
-(tracked, so a fresh clone gets them) and optionally in
-`~/.machine_code/mounts.toml` for machine-local extras or overrides:
+Readonly external mounts are declared in the nested repo's
+**`.machine_code/mounts.toml`** (tracked there, so they travel with the rest
+of the project config) and optionally in `~/.machine_code/mounts.toml` for
+machine-local extras or overrides:
 
 ```toml
 [[mount]]
@@ -766,7 +764,8 @@ version.
 
 External material belongs in the reference store
 (`~/.machine_code/references/`), read on demand through the `reference` skill.
-A project `docs/` folder is for notes that a human or an issue attaches
-explicitly; it is not injected.
+Documentation files (`*.md`, `*.txt`, `*.csv`) are discovered anywhere in the
+tree and listed in the composer's Docs tab; they are attached per run, never
+injected wholesale. `context.docs_index` can still pin one always-on file.
 
 Remaining work: [.machine_code/issues/](.machine_code/issues/).

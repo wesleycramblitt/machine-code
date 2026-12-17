@@ -101,13 +101,15 @@ machine_code build <slug>
 and leaves the result on that branch. `machine_code approve <slug>` merges the
 worktree branch back into `main`.
 
-### 4. Run a batch, then merge
+### 4. Merge when the gates pass
 
 ```bash
-machine_code batch --auto-approve
+machine_code approve <slug>
 ```
 
-Builds outstanding todo issues by priority/dependency and merges them.
+Merges the issue branch into `main` after its `gate:build`/`gate:test`
+commands pass. For several issues, build them one at a time or run the
+orchestrator from the TUI.
 
 ### 5. Steer a running run
 
@@ -265,10 +267,9 @@ most inspection commands. Run `machine_code help` for the full dispatch list
 | Command | Example | What it does |
 | ------- | ------- | ------------ |
 | `run` | `machine_code run --agent architect "…"` | Start an agent run from a prompt. Flags: `--agent`, `--ambiguity`, `--model`, `--provider`, `--tier`, `--max-price`. |
-| `issue run` / `issue list` / `issue create` | `machine_code issue create features <slug> "do the thing" --acceptance script:build` | Turn ideas into (and manage) Markdown issues under `.machine_code/issues/` via `issue:create`/`issue:update`. |
+| `issue run` / `issue list` / `issue create` | `machine_code issue create features <slug> "do the thing" --acceptance gate:build` | Turn ideas into (and manage) Markdown issues under `.machine_code/issues/` via `issue:create`/`issue:update`. |
 | `build` | `machine_code build <slug>` | Engineer one issue in an `mc/<slug>` worktree. |
 | `issue unblock` | `machine_code issue unblock <slug>` | Move a blocked issue back to `todo`. Only needed for issues a human actually blocked — model/provider failures no longer park issues. An explicit `run --item <slug>` can start on a blocked issue without moving it. |
-| `batch` | `machine_code batch --auto-approve` | Build todo issues by priority/dependency, then merge. |
 | `approve` | `machine_code approve <slug>` | Merge `mc/<slug>` into `main`. |
 | `show` | `machine_code show <run-id> --changes` | Inspect a run's summary/context/changes/events. |
 | `runs` | `machine_code runs; machine_code runs delete <id> --yes` | List, filter, and delete runs. |
@@ -374,7 +375,7 @@ The CLI is a thin dispatcher over per-group handlers:
 - `src/cli/runs.ts` — run inspection (`runs`, `show`, `processes`, `context`,
   `eval`, `pack`, `spend`, `prompts`, `log`, `status`).
 - `src/cli/issues.ts` — issue lifecycle (`issue`, `approve`, `plan`, `build`,
-  `batch`, `delete`).
+  `delete`).
 - `src/cli/system.ts` — env/system commands (`init`, `install`, `providers`,
   `policy`, `map`, `lsp`, `tools`, `config`).
 - `src/cli/models.ts` — model/catalogue (`models`, `catalogue`, `provider`,

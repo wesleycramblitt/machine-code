@@ -7,8 +7,8 @@
  * worktree is never touched.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { CommandSpec, CommandContext, CommandRunResult } from "./registry.js";
 import type { Layout } from "../paths.js";
 import { loadMachineConfig } from "../config.js";

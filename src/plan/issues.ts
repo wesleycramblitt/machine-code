@@ -1,5 +1,8 @@
 /**
- * machine_code — issues: the single work tree (local-only, never committed).
+ * machine_code — issues: the single work tree.
+ *
+ * Issues are tracked in the nested `.machine_code` repo (one commit per
+ * change, pushed when a remote exists) and ignored by the parent repo.
  *
  * Status is the directory:
  *
@@ -277,10 +280,6 @@ export function statusesForKind(kind: IssueKind): readonly IssueStatus[] {
   return ENGINEER_STATUSES;
 }
 
-function issuesRoot(layout: Layout): string {
-  return join(layout.repoRoot, ISSUES_DIR);
-}
-
 /** Directory holding an issue of `kind` in `status`. */
 export function issueDir(layout: Layout, kind: IssueKind, status: IssueStatus): string {
   return issueDirUnder(layout.repoRoot, kind, status);
@@ -458,21 +457,6 @@ export function postScriptErrors(kind: IssueKind, post: readonly string[]): stri
     );
 }
 
-/** Drop a legacy `## Todo` section from a body so the prompt stays clean. */
-function stripTodoSection(body: string): string {
-  const lines = body.split("\n");
-  const start = lines.findIndex((line) => /^## Todo\b/.test(line));
-  if (start < 0) return body;
-  let end = lines.length;
-  for (let i = start + 1; i < lines.length; i += 1) {
-    if (/^## /.test(lines[i] ?? "")) {
-      end = i;
-      break;
-    }
-  }
-  return [...lines.slice(0, start), ...lines.slice(end)].join("\n").replace(/\n{3,}/g, "\n\n").trim();
-}
-
 /** One-line rendering of a prompt for picker rows and summary lists.
  * Bodies routinely span lines now (a `# heading` plus detail paragraphs);
  * collapsing keeps every row on one terminal line and every `- ` summary
@@ -564,14 +548,15 @@ export function appendIssueGateFailure(abs: string, failure: string, attempt: nu
   writeFileSync(abs, serializeIssueFile(front, lines.join("\n")), "utf8");
 }
 
-/** Verified requires a test script; downgrade a stale verified marker. */
+/** Verified requires a configured test gate; downgrade a stale marker. */
 export function ensureIssueVerification(layout: Layout, slug: string): void {
   const issue = findIssue(layout, slug);
-  if (!issue || issue.verification !== "verified" || hasRepoScript(layout, "test")) return;
+  if (!issue || issue.verification !== "verified" || hasGate(layout.repoRoot, "test")) return;
   const text = readFileSync(issue.path, "utf8");
   const { front, body } = parseIssueFile(text);
   delete front.verification;
   writeFileSync(issue.path, serializeIssueFile(front, body), "utf8");
+  commitIssuePath(layout.repoRoot, issue.path, `Drop stale verification from ${slug}`);
 }
 
 export function readIssue(layout: Layout, kind: IssueKind, status: IssueStatus, slug: string): Issue | null {
@@ -721,46 +706,9 @@ export interface NewIssueInput {
   body?: string;
 }
 
-const SCRIPT_EXTS = [".sh", ".bash", ".py", ".js", ".mjs", ".cjs"];
-const MAKEFILE_NAMES = ["Makefile", "makefile", "GNUmakefile"];
-
-/** A Makefile target counts as a runnable repo script (not a gate). */
-function hasMakeTarget(root: string, name: string): boolean {
-  for (const file of MAKEFILE_NAMES) {
-    try {
-      const text = readFileSync(join(root, file), "utf8");
-      if (new RegExp(`^${name}\\s*:`, "m").test(text)) return true;
-    } catch {
-      // No readable Makefile.
-    }
-  }
-  return false;
-}
-
-/** A package.json script is a runnable gate too (e.g. npm test). */
-function hasPackageScript(root: string, name: string): boolean {
-  try {
-    const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
-      scripts?: Record<string, unknown>;
-    };
-    const command = pkg.scripts?.[name];
-    return typeof command === "string" && command.trim().length > 0;
-  } catch {
-    return false;
-  }
-}
-
-/** Repo scripts are `scripts/<name>.sh` (or similar), a Makefile target, or a
- * package.json script; `script:test` gates verified runs. */
-export function hasRepoScript(layout: Layout, name: string): boolean {
-  return (
-    hasRepoScriptIn(layout.repoRoot, name) ||
-    hasRepoScriptIn(layout.repoDir, name)
-  );
-}
-
-/** Issues live under .machine_code/issues/ and must never enter git history.
- * Auto-append the ignore rule once, then proceed. */
+/** The parent repo must ignore .machine_code/ entirely: issues and config
+ * belong to the nested repo's history, and local state must never enter the
+ * parent's. Auto-append the rule once, then proceed. */
 export function ensureMachineCodeIgnored(repoRoot: string): void {
   const file = join(repoRoot, ".gitignore");
   let text = "";
@@ -781,22 +729,11 @@ export function ensureMachineCodeIgnored(repoRoot: string): void {
   }
 }
 
-/** Whether a specific root has a `scripts/<name>.<ext>` file. Used for the
- * local repo AND for a mounted repo, whose scripts live under the mount root
- * rather than a Layout. */
-function hasRepoScriptIn(root: string, name: string): boolean {
-  for (const ext of SCRIPT_EXTS) {
-    if (existsSync(join(root, "scripts", `${name}${ext}`))) return true;
-  }
-  return hasMakeTarget(root, name) || hasPackageScript(root, name);
-}
-
 /**
  * Write an issue anywhere: the local repo root or a remote mount's root.
  * The body is generalized so a remote (mounted-repo) write reuses it with the
- * mount's root. Repo-script acceptance defaults examine `root`'s own scripts
- * (through `scriptRootHint`), so a mounted repo's gates resolve to ITS scripts,
- * not this repo's.
+ * mount's root, so default acceptance resolves against that repo's own
+ * gates.toml rather than this one's.
  */
 export function writeIssue(
   layout: Layout,
@@ -807,16 +744,13 @@ export function writeIssue(
   const status = input.status ?? (input.kind === "ideas" ? "needs-research" : "todo");
   if (remote) {
     // Remote authoring: write under the mount; do NOT touch this repo's
-    // .gitignore and do NOT default repo-script gates (the caller supplies
-    // acceptance). The mount's existing issue tree owns its scripts.
-    return writeIssueAt(root, input, { scriptsRoot: root });
+    // .gitignore and never commit into this repo's nested repo.
+    return writeIssueAt(root, input, { commit: false });
   }
   ensureMachineCodeIgnored(layout.repoRoot);
-  return writeIssueAt(root, input, { scriptsRoot: layout.repoRoot });
+  return writeIssueAt(root, input);
 }
 
-/** Shared issue-write body for local and remote roots. `scriptsRoot` selects
- * whose repository scripts resolve default acceptance gates. */
 /** Repo-relative path of an issue file inside `.machine_code/`. */
 function issueRelPath(root: string, abs: string): string {
   return relative(join(root, ".machine_code"), abs).split("\\").join("/");
@@ -830,7 +764,7 @@ function commitIssuePath(root: string, abs: string, message: string): void {
 export function writeIssueAt(
   root: string,
   input: NewIssueInput,
-  { scriptsRoot, commit = true }: { scriptsRoot?: string; commit?: boolean } = {},
+  { commit = true }: { commit?: boolean } = {},
 ): Issue {
   const status = input.status ?? (input.kind === "ideas" ? "needs-research" : "todo");
   if (!legalStatus(input.kind, status)) {
@@ -849,7 +783,7 @@ export function writeIssueAt(
   }
   let verification = input.verification ?? "direct";
   if (input.kind === "references") verification = "direct";
-  if (verification === "verified" && !hasGate(scriptsRoot ?? root, "test")) verification = "direct";
+  if (verification === "verified" && !hasGate(root, "test")) verification = "direct";
   // Features and bugs carry an acceptance gate. Explicit acceptance wins;
   // otherwise use the repository's script gates. Ideas run
   // issue-curation:verify to confirm the run produced at least one
@@ -875,10 +809,10 @@ export function writeIssueAt(
         ? ["issue-curation:verify"]
         : input.kind === "references"
           ? ["reference:verify"]
-          : hasGate(scriptsRoot ?? root, "build")
+          : hasGate(root, "build")
             ? ["gate:build"]
             : [];
-  if (verification === "verified" && hasGate(scriptsRoot ?? root, "test") && !acceptance.includes("gate:test")) {
+  if (verification === "verified" && hasGate(root, "test") && !acceptance.includes("gate:test")) {
     acceptance = [...acceptance, "gate:test"];
   }
   const front: Record<string, unknown> = {
@@ -924,7 +858,7 @@ export function writeIssueAt(
 export function writeRemoteIssue(mountRoot: string, input: NewIssueInput): Issue {
   const status = input.status ?? (input.kind === "ideas" ? "needs-research" : "todo");
   // A mount's issues belong to that repo, never to this project's nested repo.
-  return writeIssueAt(mountRoot, input, { scriptsRoot: mountRoot, commit: false });
+  return writeIssueAt(mountRoot, input, { commit: false });
 }
 
 /** Update just the review gate, preserving the header and body. Legacy `---`

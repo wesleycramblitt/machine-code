@@ -11,7 +11,6 @@
  * push, and merge exactly as a completed run would. No model call.
  */
 import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { layout } from "../paths.js";
 import { findRunAnywhere, fail, printRunOutcome, EXIT } from "./common.js";
 import { RunRecorder } from "../state/runs.js";
@@ -44,9 +43,10 @@ export async function cmdRegates(id: string | undefined, argv: string[]): Promis
   // Resolve the gates first: a run with nothing to prove should fail before
   // any worktree or repository state is touched.
   const issue = summary.itemId ? findIssue(l, summary.itemId) : null;
-  // Scripts execute only from the HEAD repo root. The run worktree is agent-
-  // editable, so worktree scripts must never enter a command map (see
-  // src/commands/scripts.ts).
+  // Scripts are discovered from the HEAD repo root (trust is judged against
+  // the committed tree) and execute from the tree being gated. The run
+  // worktree is agent-editable, so worktree scripts must never enter a
+  // command map (see src/commands/scripts.ts).
   const gateCommands = gateCommandMap(l);
   const issueGates = issue ? resolveGates(issueToTaskPacket(issue), gateCommands) : [];
   if (issueGates.length === 0) {

@@ -5,64 +5,40 @@
  * shared setup (flags, runtime, formatting, run lookup).
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { spawn, spawnSync } from "node:child_process";
-import { basename, dirname, join, resolve } from "node:path";
+import { spawn } from "node:child_process";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { layout } from "../paths.js";
-import { loadEnvFiles } from "../env.js";
 
-import { createModelsCollection, availableChatModels, providerStatuses } from "../models.js";
-import { refreshCatalogue } from "../catalogue/refresh.js";
-import { loadCatalogue } from "../catalogue/load.js";
-import { filterModels, siblingOffers, type ModelSort } from "../catalogue/query.js";
-import { snapshotFiles } from "../catalogue/snapshot.js";
 import { resolveSelectionContext, pickWithContext, pinViability } from "../select.js";
 
-import type { CatalogueDocument, CatalogueRow } from "../catalogue/types.js";
 // agents resolved inside orchestrate.ts
-import { singleAgentRun } from "../orchestrate.js";
-import { RunRecorder, listRuns, listAllRuns, registerProject, reconcileRun, pruneRuns, listProjects, sendControl, waitForControlAck, isPidAlive, isActiveStatus, type RunStatus, type RunSummary } from "../state/runs.js";
+import { RunRecorder, listRuns, listAllRuns, registerProject, reconcileRun, pruneRuns, sendControl, waitForControlAck, isPidAlive, type RunSummary } from "../state/runs.js";
 import { appendInbox, readInbox, latestUnansweredQuestion } from "../state/question.js";
-import { summarizeRun, readStateView } from "../state/outcome.js";
-import { isTimelineEvent } from "../tui/timeline.js";
 import { loadTranscript, repairResumeTail } from "../state/transcript.js";
-import { ENGINEER_WORK_STATUSES, appendIssueGateFailure, ensureIssueVerification, findIssue, gateFailureAttempts, kindTag, moveIssue, writeIssue } from "../plan/issues.js";
+import { ENGINEER_WORK_STATUSES, appendIssueGateFailure, ensureIssueVerification, findIssue, gateFailureAttempts, moveIssue, writeIssue } from "../plan/issues.js";
 import { agentForIssue } from "../plan/lifecycle.js";
 import { suggestHints, suggestionText, withKeywordTerms } from "../map/suggest.js";
-import { defaultSkillsFor, skillMetas } from "../context/references.js";
+import { defaultSkillsFor } from "../context/references.js";
 import { issueToTaskPacket, runIssuePostScripts, unmetDepends, unknownDepends, satisfiedDepends, activeFileConflicts } from "../tasks/issue.js";
 import { abortMergeIfInProgress, ensureCommitted, mergeBranchIntoMain } from "../tasks/merge.js";
 import { slugify } from "../plan/slug.js";
 import { runProc } from "../proc.js";
 import { agentDef, normalizeAgentName, type AgentName } from "../agents.js";
-import { resolveAgent, resolveAgentConfig, type AgentConfig } from "../agents/config.js";
+import { resolveAgent, type AgentConfig } from "../agents/config.js";
 import { runLoop, type RunLoopResult } from "../loop.js";
 import { AGENT_NAMES } from "../agents.js";
 import { gateFailureText, resolveGates, withSyncGate, type GateSpec } from "../verify.js";
 import { allCommands } from "../commands/registry.js";
-import { createWorktree, removeWorktree, pruneWorktrees, recreateWorktreeFromBranch, branchExists, branchCheckedOutAt, defaultBaseBranch, resolveBaseRef, mainWorktreeRoot, reusableWorktreeOwner, refreshReusedWorktree, WorktreeError } from "../worktree.js";
-import { loadAvailability, saveAvailability } from "../availability.js";
-import { applyProbeResult, probeTarget, targetFor } from "../availability/probe.js";
+import { createWorktree, removeWorktree, pruneWorktrees, recreateWorktreeFromBranch, branchExists, branchCheckedOutAt, defaultBaseBranch, resolveBaseRef, reusableWorktreeOwner, refreshReusedWorktree, WorktreeError } from "../worktree.js";
+import { loadAvailability } from "../availability.js";
 
-import { latestProcessRecords } from "../processes/registry.js";
-import { readLogTail } from "../processes/logs.js";
 import { reconcileProcessRecords } from "../processes/reconcile.js";
-import { deleteRun } from "../state/run-delete.js";
-import { ProcessSupervisor, terminateAllProcesses, terminateProcessRecord } from "../processes/supervisor.js";
-import { filterRuns, sortRuns, type RunFilter } from "../tui/status.js";
-import { readSpendSummary, spendDays, spendBar, type SpendBucket } from "../spend.js";
-import { buildRunIndex, repoLabel, repoOf, type RunGroup, type RunRow } from "../tui/runs.js";
-import { listArtifacts, artifactSummary, resolveArtifact, artifactPath, artifactExists } from "../artifacts/registry.js";
-import { artifactPeek } from "../context/preview.js";
-import { changesFor, contextUsage, exceededLimits, readContextManifest, relatedRuns, runMetrics, thinkingChunks, touchedPaths } from "../report/run.js";
-import { buildSettings, settingsFileFor } from "../tui/settings.js";
-import { fundedProviderIds, loadProviderDefinitions, packageDataDir } from "../data.js";
-import { runTui } from "../tui.js";
-import { SEARCH_EXCLUDES } from "../tools/safety.js";
-import { BASE_CLIS, findOnPath, installClis, type InstallMethod } from "../install.js";
-import { allServers, formatServerList, lspStatusForPaths, serverAvailable, serverForLanguage, shutdownAll } from "../lsp/index.js";
+import { ProcessSupervisor } from "../processes/supervisor.js";
+import { fundedProviderIds } from "../data.js";
+import { shutdownAll } from "../lsp/index.js";
 
-import { fail, parseFlags, loadRuntime, findRunAnywhere, indentEventLines, printRunOutcome, toolResultText, EXIT, type Runtime } from "./common.js";
+import { fail, parseFlags, loadRuntime, findRunAnywhere, printRunOutcome, EXIT } from "./common.js";
 import { parseAxisOverrides } from "./models.js";
 
 /** Bound on files seeded into evidence: the run's own files arrive as native
@@ -274,10 +250,10 @@ export async function cmdRun(argv: string[]): Promise<number> {
     if (request.length === 0) request = issue.prompt || issue.title || itemSlug;
   }
   // Auto-create an issue for bare runs so every run is linked to a branch.
-  // Gather context relevant to the request to save the agent scouting turns.
-  // Without this, issueless runs skip the post-run commit/merge block and
-  // their work is stranded in the worktree.
-  let autoCreatedIssue = false;
+  // Without it, issueless runs skip the post-run commit/merge block and their
+  // work is stranded in the worktree. The new issue is committed to the nested
+  // repo by writeIssue itself, so nothing about it depends on the parent's
+  // main branch.
   if (!itemSlug && (normalizedAgent === "engineer" || normalizedAgent === "architect" || normalizedAgent === "reference") && request) {
     const autoSlug = slugify(request);
     let issue = findIssue(l, autoSlug);
@@ -290,10 +266,6 @@ export async function cmdRun(argv: string[]): Promise<number> {
         tags: [],
         review: "none",
       });
-      // Commit (and push) immediately so the new issue lives on origin/main
-      // before the branch is created — otherwise it exists only in the local
-      // main, and the post-run merge back upstream diverges and refuses.
-      autoCreatedIssue = true;
     }
     itemSlug = issue.slug;
     if (request.length === 0) request = issue.prompt || issue.title || itemSlug;
@@ -1174,7 +1146,7 @@ export async function cmdRun(argv: string[]): Promise<number> {
       home: l.home,
       availability: loadAvailability(l.home),
       recorder,
-      // Model map: core + issues + reference + HEAD repo-root scripts.
+      // Model map: core + issues + reference + trusted repo scripts.
       // Scripts are runnable operational commands for mutating roles
       // (dispatch in src/tools/index.ts gates on code:write); acceptance
       // gates are the gate:* commands from gates.toml and resolve separately.
@@ -1230,7 +1202,7 @@ export async function cmdRun(argv: string[]): Promise<number> {
       home: l.home,
       availability: loadAvailability(l.home),
       recorder,
-      // Model map: core + issues + reference + HEAD repo-root scripts.
+      // Model map: core + issues + reference + trusted repo scripts.
       // Scripts are runnable operational commands for mutating roles
       // (dispatch in src/tools/index.ts gates on code:write); acceptance
       // gates are the gate:* commands from gates.toml and resolve separately.
@@ -1652,8 +1624,8 @@ export async function cmdResume(id: string | undefined, argv: string[]): Promise
   }
 
   const gateCommands = allCommands(l2, { scriptsRoot: l2.repoRoot });
-  // Model map includes HEAD repo-root scripts (runnable operational
-  // commands for mutating roles; the worktree copy never executes — see
+  // Model map includes repo scripts (runnable operational commands for
+  // mutating roles, trust-gated and executed from the run tree — see
   // src/commands/scripts.ts). Gates resolve gate:* on their own map.
   const commands = allCommands(l2, { scriptsRoot: l2.repoRoot });
   const recorder = RunRecorder.reopen(l2, s);

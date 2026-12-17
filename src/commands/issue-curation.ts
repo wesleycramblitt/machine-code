@@ -203,7 +203,7 @@ export const issueCurationVerifyCommand: CommandSpec = {
           quality.push(`${changed.rel}: missing files: — investigate and name the exact paths or globs`);
         }
         if (changed.acceptance.length === 0 && changed.verify.length === 0) {
-          quality.push(`${changed.rel}: missing acceptance: — name the gate that proves it (e.g. script:build)`);
+          quality.push(`${changed.rel}: missing acceptance: — name the gate that proves it (e.g. gate:build)`);
         }
         if (changed.keywords.length === 0) {
           quality.push(

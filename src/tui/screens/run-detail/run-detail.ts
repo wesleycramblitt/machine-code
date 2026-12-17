@@ -7,13 +7,7 @@
  * caller supplies scroll/cursor state plus cached changes and receives
  * updated offsets back.
  */
-import {
-  B, BL, C, D, G, GR, M, PANEL_BG, PURPLE_BG, R, RED, W, WHITE, Y, SUBTAB_BG, ZEBRA_BG,
-  ago, agentTone, background, command, contextTone, editSummaryLines, fit,
-  fmtMoney, fmtRunTokens, fmtTokens, icon, joinCommands, printable,
-  recentEditEvents, progress, selected, statusColor, stripAnsi, trunc, visible,
-  wrapText, wrapTokenList,
-} from "../../format.js";
+import { B, BL, C, D, G, GR, M, PANEL_BG, PURPLE_BG, R, RED, W, WHITE, Y, SUBTAB_BG, ZEBRA_BG, ago, agentTone, background, command, contextTone, editSummaryLines, fit, fmtMoney, fmtRunTokens, fmtTokens, icon, joinCommands, printable, selected, statusColor, stripAnsi, trunc, wrapText, wrapTokenList } from "../../format.js";
 import describeToolSentence, {
   bodyClip, describeTimelineEvent, describeToolArgs, describeToolBody, isTimelineEvent,
   toolResultReason, waitingForRun, type TimelineEventLike,
@@ -24,7 +18,6 @@ import { latestUnansweredQuestion, readInbox } from "../../../state/question.js"
 import { isQuestionRun } from "../../../state/run-schema.js";
 import { reconcileProcessRecords } from "../../../processes/reconcile.js";
 import { readLogTail } from "../../../processes/logs.js";
-import { CAPABILITY_AXES } from "../../../config.js";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { clipLines } from "../types.js";

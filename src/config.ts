@@ -7,7 +7,6 @@
  * data/defaults.toml. Unknown keys are ignored (forward-compat).
  */
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { parse } from "smol-toml";
 import type { Layout } from "./paths.js";
 import { AGENT_NAMES } from "./agents.js";
@@ -356,41 +355,6 @@ export function loadMachineConfig(layout: Layout): MachineConfig {
   };
 }
 
-const policyDefaults = loadTomlData<{ policy?: Record<string, unknown> }>("defaults.toml").policy ?? {};
-
-function asAxisMap(value: unknown, label: string): Partial<Record<CapabilityAxis, number>> | undefined {
-  if (value === undefined) return undefined;
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new ConfigError(`${label} must be a TOML table of axis = number`);
-  }
-  const out: Partial<Record<CapabilityAxis, number>> = {};
-  for (const axis of CAPABILITY_AXES) {
-    const raw = (value as Record<string, unknown>)[axis];
-    if (raw === undefined) continue;
-    const n = asNumber(raw);
-    if (n === undefined || n < 0 || n > 10) {
-      throw new ConfigError(`${label}.${axis} must be a number in 0-10`);
-    }
-    out[axis] = n;
-  }
-  return Object.keys(out).length > 0 ? out : undefined;
-}
-
-/**
- * Apply a policy layer over `base`. Precedence (lowest → highest):
- * built-in defaults → machine `[selection]` → machine `[agents.<role>]` →
- * repo `.machine_code/policy.toml` `[agents.<role>]`.
- */
-/** Per-axis merge: a layer overrides only the axes it names. */
-function mergeAxes<T extends Partial<Record<CapabilityAxis, number>> | undefined>(
-  base: T,
-  override: Partial<Record<CapabilityAxis, number>> | undefined,
-): T {
-  if (override === undefined) return base;
-  return { ...(base ?? {}), ...override } as T;
-}
-
-
 export { AGENT_NAMES };
 
 /**
@@ -398,6 +362,11 @@ export { AGENT_NAMES };
  * Returns per-agent thresholds from the shipped agent definitions, with no
  * filesystem overrides. For real selection, selectFor() reads from agentDef
  * directly.
+ *
+ * NOTE: this ignores `.machine_code/policy.toml` entirely, even though `init`
+ * writes that file and `machine_code policy edit --repo` opens it. Either the
+ * loader comes back or the file and its UI go away; today the file has no
+ * effect.
  */
 export interface Policy {
   agents: Record<string, AgentPolicy>;
@@ -411,13 +380,7 @@ export const DEFAULT_AGENT_POLICY: AgentPolicy = {
   toolCall: false,
 };
 
-/**
- * Minimal policy stub for CLI commands that display model selection settings.
- * Returns per-agent thresholds from the shipped agent definitions, with no
- * filesystem overrides. For real selection, selectFor() reads from agentDef
- * directly.
- */
-export function loadPolicy(layout: Layout): Policy {
+export function loadPolicy(_layout: Layout): Policy {
   return { agents: {} as Record<string, AgentPolicy> };
 }
 

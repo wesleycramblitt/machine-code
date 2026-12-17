@@ -89,7 +89,8 @@ function gateSpec(key: "build" | "test"): CommandSpec {
     name: `gate:${key}`,
     description: `Run the \`${key}\` gate from .machine_code/gates.toml (shell text, from the repo root).`,
     binary: "sh",
-    args: () => ["-c", ""],
+    // The command text comes from gates.toml at dispatch, not from args.
+    args: () => [],
     schema: {},
     readonly: false,
     timeoutMs: 300_000,

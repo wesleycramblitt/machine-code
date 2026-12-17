@@ -4,57 +4,34 @@
  * Split from `src/cli.ts`; behavior unchanged. See `src/cli/common.ts` for
  * shared setup (flags, runtime, formatting, run lookup).
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { spawn, spawnSync } from "node:child_process";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { layout } from "../paths.js";
-import { loadEnvFiles } from "../env.js";
 
-import { createModelsCollection, availableChatModels, providerStatuses } from "../models.js";
-import { refreshCatalogue } from "../catalogue/refresh.js";
-import { loadCatalogue } from "../catalogue/load.js";
-import { filterModels, siblingOffers, type ModelSort } from "../catalogue/query.js";
-import { snapshotFiles } from "../catalogue/snapshot.js";
-import { pick, axisWeights } from "../select.js";
+import { pick } from "../select.js";
 
-import type { CatalogueDocument, CatalogueRow } from "../catalogue/types.js";
-import { RunRecorder, listRuns, listAllRuns, readRun, registerProject, reconcileRun, pruneRuns, listProjects, sendControl, waitForControlAck, isPidAlive, isActiveStatus, type RunStatus, type RunSummary } from "../state/runs.js";
-import { appendInbox, readInbox, latestUnansweredQuestion } from "../state/question.js";
+import { listAllRuns, readRun, reconcileRun } from "../state/runs.js";
+import { readInbox, latestUnansweredQuestion } from "../state/question.js";
 import { summarizeRun, readStateView } from "../state/outcome.js";
 import { isTimelineEvent } from "../tui/timeline.js";
-import { loadTranscript, repairResumeTail } from "../state/transcript.js";
-import { runProc } from "../proc.js";
-import { AGENT_NAMES, agentDef, type AgentName } from "../agents.js";
-import { resolveAgent, resolveAgentConfig, type AgentConfig } from "../agents/config.js";
-import { runLoop, type RunLoopResult } from "../loop.js";
-import { resolveGates, runGates } from "../verify.js";
+import { AGENT_NAMES, agentDef } from "../agents.js";
+import { resolveAgent } from "../agents/config.js";
 import { defaultSkillsFor } from "../context/references.js";
-import { allCommands } from "../commands/registry.js";
-import { createWorktree, removeWorktree, pruneWorktrees, recreateWorktreeFromBranch, branchExists, branchCheckedOutAt, mainWorktreeRoot, reusableWorktreeOwner, WorktreeError } from "../worktree.js";
-import { loadAvailability, saveAvailability } from "../availability.js";
-import { applyProbeResult, probeTarget, targetFor } from "../availability/probe.js";
+import { loadAvailability } from "../availability.js";
 import { latestProcessRecords } from "../processes/registry.js";
 import { readLogTail } from "../processes/logs.js";
 import { reconcileProcessRecords } from "../processes/reconcile.js";
 import { deleteRun } from "../state/run-delete.js";
-import { ProcessSupervisor, terminateAllProcesses, terminateProcessRecord } from "../processes/supervisor.js";
+import { terminateAllProcesses, terminateProcessRecord } from "../processes/supervisor.js";
 import { listIssues } from "../plan/issues.js";
 import { ISSUE_STATUS_LABELS } from "../plan/issues.js";
-import { filterRuns, sortRuns, type RunFilter } from "../tui/status.js";
+import { filterRuns, type RunFilter } from "../tui/status.js";
 import { readSpendSummary, spendDays, spendBar, type SpendBucket } from "../spend.js";
-import { buildRunIndex, parseRunGroup, repoLabel, repoOf, type RunGroup, type RunRow } from "../tui/runs.js";
-import { listArtifacts, artifactSummary, resolveArtifact, artifactPath, artifactExists } from "../artifacts/registry.js";
-import { artifactPeek } from "../context/preview.js";
+import { buildRunIndex, parseRunGroup, type RunGroup, type RunRow } from "../tui/runs.js";
 import { changesFor, checkFaithfulness, contextUsage, diskLineExists, exceededLimits, goldRecall, modelCallMetrics, readContextManifest, relatedRuns, runMetrics, sectionTokens, thinkingChunks, touchedPaths } from "../report/run.js";
-import { buildSettings, settingsFileFor } from "../tui/settings.js";
-import { fundedProviderIds, loadProviderDefinitions, packageDataDir } from "../data.js";
-import { runTui } from "../tui.js";
-import { SEARCH_EXCLUDES } from "../tools/safety.js";
-import { BASE_CLIS, findOnPath, installClis, type InstallMethod } from "../install.js";
-import { allServers, formatServerList, lspStatusForPaths, serverAvailable, serverForLanguage } from "../lsp/index.js";
+import { fundedProviderIds } from "../data.js";
 
-import { fail, parseFlags, loadRuntime, findRunAnywhere, visibleWidth, cell, runGlyph, fmtTokens, fmtRunTokens, fmtMoney, fmtCtx, modeSuffix, fmtEvent, indentEventLines, type Runtime } from "./common.js";
+import { fail, parseFlags, loadRuntime, findRunAnywhere, visibleWidth, cell, runGlyph, fmtTokens, fmtRunTokens, fmtMoney, fmtCtx, modeSuffix, fmtEvent, indentEventLines } from "./common.js";
 
 export function cmdLog(id: string | undefined): number {
   if (!id) fail("log needs a run id");

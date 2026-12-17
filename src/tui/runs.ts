@@ -259,16 +259,6 @@ export function buildRunIndex(options: RunOptions): RunIndex {
     return !isCollapsed;
   };
 
-  const pushStatusGroups = (list: readonly RunSummary[], depth: number, idPrefix: string): void => {
-    for (const { status, label } of STATUS_ORDER) {
-      const groupRuns = list.filter((run) => run.status === status);
-      if (groupRuns.length === 0) continue;
-      const id = `${idPrefix}:${status}`;
-      if (!pushSection(id, label, groupRuns.length, depth, "status")) continue;
-      pushRuns(groupRuns, depth + 1, id);
-    }
-  };
-
   const RANK: Record<DisplayStatus, number> = {
     "needs-research": 0,
     researched: 1,

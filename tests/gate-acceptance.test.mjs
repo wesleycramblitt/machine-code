@@ -22,7 +22,6 @@ import {
   normalizeAcceptance,
   cyclicDepends,
   findIssue,
-  hasRepoScript,
 } from "../dist/plan/issues.js";
 import { issueCurationVerifyCommand } from "../dist/commands/issue-curation.js";
 import { issueToTaskPacket } from "../dist/tasks/issue.js";
@@ -275,27 +274,6 @@ describe("resolveGates", () => {
     assert.deepEqual(resolveGates(packet), [
       { command: "gate:build", args: {}, required: true },
     ]);
-  });
-});
-
-describe("hasRepoScript", () => {
-  it("recognizes scripts, Makefile targets, and package scripts", () => {
-    const root = mkdtempSync(join(tmpdir(), "mc-repo-script-"));
-    try {
-      assert.equal(hasRepoScript(layout(root), "test"), false);
-      writeFileSync(join(root, "Makefile"), "test:\n\t@echo ok\n", "utf8");
-      assert.equal(hasRepoScript(layout(root), "test"), true);
-
-      const pkgRoot = mkdtempSync(join(tmpdir(), "mc-repo-script-"));
-      try {
-        writeFileSync(join(pkgRoot, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }), "utf8");
-        assert.equal(hasRepoScript(layout(pkgRoot), "test"), true);
-      } finally {
-        rmSync(pkgRoot, { recursive: true, force: true });
-      }
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
   });
 });
 

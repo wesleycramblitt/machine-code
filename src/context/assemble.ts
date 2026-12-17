@@ -12,12 +12,11 @@
  */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, resolve, sep } from "node:path";
 import type { Layout } from "../paths.js";
 import { packageDataDir } from "../data.js";
-import { findIssue, listIssues, singleLine } from "../plan/issues.js";
+import { findIssue } from "../plan/issues.js";
 import type { MachineConfig } from "../config.js";
-import { artifactExists, artifactPath, artifactSummary, resolveArtifact } from "../artifacts/registry.js";
 import { defaultSkillsFor, resolveSkillMode, skillIndexBody, skillMetas, type SkillMode } from "./references.js";
 import { readReference } from "../references/store.js";
 import { isSecretPath } from "../tools/safety.js";

@@ -12,34 +12,22 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { layout, type Layout } from "./paths.js";
 import { defaultAcceptance } from "./tui/screens/issue-composer/keys.js";
-import { findIssue, kindTag, listIssues, updateIssueContents, writeIssue, type Issue } from "./plan/issues.js";
+import { findIssue, listIssues, updateIssueContents, writeIssue, type Issue } from "./plan/issues.js";
 import { effectiveStatus } from "./plan/lifecycle.js";
 import { orchestratorCounters } from "./orchestration/scheduler.js";
-import { readOrchestratorState, updateOrchestratorState, type OrchestratorSettings } from "./orchestration/store.js";
+import { readOrchestratorState, type OrchestratorSettings } from "./orchestration/store.js";
 import { createOrchestratorLoop } from "./orchestration/loop.js";
-import { isPidAlive, listAllRuns, listProjects, readRun, sendControl, type RunEvent, type RunSummary } from "./state/runs.js";
-import { summarizeRun, readStateView } from "./state/outcome.js";
-import { appendInbox, latestUnansweredQuestion, readInbox } from "./state/question.js";
+import { isPidAlive, listAllRuns, listProjects, readRun, sendControl, type RunSummary } from "./state/runs.js";
+import { latestUnansweredQuestion, readInbox } from "./state/question.js";
 import { injectPrompt } from "./state/transcript.js";
 import { issueToTaskPacket } from "./tasks/issue.js";
 import { resolveGates } from "./verify.js";
-import { headerCounts, sortRuns } from "./tui/status.js";
-import {
-  RUN_GROUPS,
-  RUN_GROUP_LABELS,
-  buildRunIndex,
-  focusRowIds,
-  repoLabel,
-  repoOf,
-  type RunGroup,
-  type RunRow,
-} from "./tui/runs.js";
-import { scrollLines, selectableLines } from "./tui/scroll.js";
-import { createTuiState, type NewRunSeed, type NewRunState, type Page, type RunDetail, type RunsRepoScope, type Screen, type TuiState } from "./tui/state.js";
+import { headerCounts } from "./tui/status.js";
+import { buildRunIndex, focusRowIds, type RunRow } from "./tui/runs.js";
+import { createTuiState, type NewRunSeed, type NewRunState, type Page, type RunDetail } from "./tui/state.js";
 import { renderDeleteConfirm } from "./tui/screens/delete.js";
 import { refreshIssueBranch, renderIssue } from "./tui/screens/issue.js";
 import { policyWeightsFor, renderModelDetail, renderModelsList } from "./tui/screens/models.js";
@@ -65,53 +53,32 @@ import { handleRunKeys } from "./tui/screens/run-detail/keys.js";
 import { renderCorrect } from "./tui/screens/correct.js";
 import { renderPrompt } from "./tui/screens/prompt.js";
 import { renderRunDetail } from "./tui/screens/run-detail/run-detail.js";
-import { RUN_SECTIONS, RUN_SECTION_LABEL, type RunSection } from "./tui/screens/run-detail/types.js";
 import { renderRunsList } from "./tui/screens/runs-list.js";
 import { renderSettings } from "./tui/screens/settings.js";
 import { renderSpend } from "./tui/screens/spend.js";
-import {
-  agentTone,
-  ago, ALT, ALT_L, B, background, BG, BL, C, CLEAR_BELOW, command, commandBadge, contextTone,
-  R, Y,
-  CTRL_D, CTRL_U, D, dim, DIM, editEventArgs, editSummaryLines, eventTone, fit, fmtContext,
-  fmtMoney, fmtRunTokens, fmtTokens, G, GR, HALF_PAGE, HIDE, HOME, icon, isEditToolEvent,
-  isGenericTaskRequest, joinCommands, M, modelPriceText, modelReasonLabel, modelReasonRank,
-  modelReasonText, type ModelPickerEntry, pad, PANEL_BG, printable, progress, RED, recentEditEvents,
-  resolveTheme, runIdFromEvent, sanitizeLine, selected, SHOW, splitKeys, statusColor, stripAnsi,
-  SUBTAB_BG, START_BG, SYNC_OFF, SYNC_ON, trunc, type UiTheme, visible, W, WHITE,
-  wrapCommands, wrapPlain, wrapText, wrapTokenList, WRAP_OFF, WRAP_ON, ZEBRA_BG,
-} from "./tui/format.js";
-import { buildSettings, settingsFileFor, type SettingRow } from "./tui/settings.js";
-import { forkSettingsFromRun, type ForkedRunSettings } from "./tui/fork.js";
-import { loadMachineConfig, CAPABILITY_AXES, SELECTION_TIERS, type MachineConfig } from "./config.js";
-import { axisWeights, capabilityFit, effectiveCallCost, estimateTokens, isMetaRouter, modelStatus, pickWithContext, resolveSelectionContext } from "./select.js";
+import { ALT, ALT_L, background, C, CLEAR_BELOW, command, R, Y, D, fit, G, GR, HIDE, HOME, isGenericTaskRequest, joinCommands, modelReasonLabel, modelReasonRank, type ModelPickerEntry, printable, resolveTheme, sanitizeLine, SHOW, splitKeys, SYNC_OFF, SYNC_ON, WRAP_OFF, WRAP_ON } from "./tui/format.js";
+import { buildSettings } from "./tui/settings.js";
+import { forkSettingsFromRun } from "./tui/fork.js";
+import { loadMachineConfig, CAPABILITY_AXES, type MachineConfig } from "./config.js";
+import { axisWeights, capabilityFit, effectiveCallCost, estimateTokens, modelStatus, pickWithContext, resolveSelectionContext } from "./select.js";
 
-import { loadAvailability, saveAvailability, type AvailabilityState } from "./availability.js";
-import { applyProbeResult, probeTarget, targetFor } from "./availability/probe.js";
-import { latestProcessRecords } from "./processes/registry.js";
-import { skillListItems, toolListItems, tokensForChars } from "./tui/tools.js";
+import { loadAvailability } from "./availability.js";
 import { toolSchemaChars } from "./tools/schema.js";
-import { readLogTail } from "./processes/logs.js";
-import { reconcileProcessRecords } from "./processes/reconcile.js";
-import { terminateAllProcesses, terminateProcessRecord } from "./processes/supervisor.js";
-import { AGENT_META, AGENT_NAMES, agentDef, normalizeAgentName, roleSkillPresets } from "./agents.js";
+import { AGENT_NAMES, agentDef, normalizeAgentName, roleSkillPresets } from "./agents.js";
 import { resolveAgent, resolveAgentConfig } from "./agents/config.js";
 import { createModelsCollection, providerStatuses } from "./models.js";
 import { fundedProviderIds } from "./data.js";
 import { loadCatalogue } from "./catalogue/load.js";
-import { loadCuration } from "./catalogue/refresh.js";
-import { filterModels, groupModels, siblingOffers, type ModelSort } from "./catalogue/query.js";
+import { filterModels } from "./catalogue/query.js";
 import type { CatalogueDocument, CatalogueRow } from "./catalogue/types.js";
-import { previewContext, artifactPreview, type ContextPreview } from "./context/preview.js";
+import { previewContext, type ContextPreview } from "./context/preview.js";
 import { contextBudget } from "./context/budget.js";
-import { skillMetas, defaultSkillsFor, resolveSkillMode, parseArtifactReferences, type SkillMode } from "./context/references.js";
-import { listReferenceEntries } from "./references/store.js";
-import { changesFor, contextUsage, readContextManifest, relatedRuns, thinkingChunks, touchedPaths, type ChangeSummary, type ThinkingChunk } from "./report/run.js";
-import { artifactPath, listArtifacts, type ArtifactDef } from "./artifacts/registry.js";
-import { readCachedMap, renderMapIndex, symbolCount } from "./map/deterministic.js";
+import { defaultSkillsFor, parseArtifactReferences } from "./context/references.js";
+import { changesFor, type ChangeSummary } from "./report/run.js";
+import { readCachedMap } from "./map/deterministic.js";
 import { suggestHints, type FileHint } from "./map/suggest.js";
 import { cachedServerAvailable, warmServerAvailability } from "./lsp/index.js";
-import { ensureMetaRepo, metaRepoToken } from "./meta-repo.js";
+import { ensureMetaRepo, metaRepoInfo, metaRepoToken } from "./meta-repo.js";
 
 /* Terminal primitives live in ./tui/format.js; imported above. */
 
@@ -157,11 +124,10 @@ export async function runTui(): Promise<void> {
   const l = layout();
   mkdirSync(l.localDir, { recursive: true });
 
-  // Ensure the nested per-project repo exists. The marker short-circuits on
-  // later starts, so only first use touches the network. Compute the footer
-  // token here, never in draw().
-  const metaState = (await ensureMetaRepo(l)).state;
-  const configToken = metaRepoToken(metaState);
+  // The footer token is read synchronously so the first frame never waits on
+  // git or the network; bootstrap (which may create the sibling repo) runs
+  // after the TUI is live and redraws when it finishes.
+  let configToken = metaRepoToken(metaRepoInfo(l).state);
 
   // Fold fresh provider listings into the catalogue file so the model picker
   // reflects added/removed models without a manual refresh. Best-effort and
@@ -937,9 +903,6 @@ export async function runTui(): Promise<void> {
     const includedIssues = [...s.newRunContextIncluded]
       .filter((key) => key.startsWith("issue:"))
       .map((key) => key.slice("issue:".length));
-    const includedKnowledge = [...s.newRunContextIncluded]
-      .filter((key) => key.startsWith("knowledge:"))
-      .map((key) => key.slice("knowledge:".length));
     const includedDocs = [...s.newRunContextIncluded]
       .filter((key) => key.startsWith("docs:"))
       .map((key) => key.slice("docs:".length));
@@ -949,12 +912,11 @@ export async function runTui(): Promise<void> {
     const includedExternals = [...s.newRunContextIncluded]
       .filter((key) => key.startsWith("external:"))
       .map((key) => key.slice("external:".length));
-    if (includedFiles.length > 0 || includedIssues.length > 0 || includedDocs.length > 0 || includedKnowledge.length > 0 || includedReferences.length > 0 || includedExternals.length > 0) {
+    if (includedFiles.length > 0 || includedIssues.length > 0 || includedDocs.length > 0 || includedReferences.length > 0 || includedExternals.length > 0) {
       args.push("--context-include", JSON.stringify({
         ...(includedFiles.length > 0 ? { files: includedFiles } : {}),
         ...(includedIssues.length > 0 ? { issues: includedIssues } : {}),
         ...(includedDocs.length > 0 ? { docs: includedDocs } : {}),
-        ...(includedKnowledge.length > 0 ? { knowledge: includedKnowledge } : {}),
         ...(includedReferences.length > 0 ? { references: includedReferences } : {}),
         ...(includedExternals.length > 0 ? { externals: includedExternals } : {}),
       }));
@@ -971,6 +933,9 @@ export async function runTui(): Promise<void> {
     const args = buildNewRunArgs();
     if (!args) return;
     if (launch(args, s.newRunRepo)) {
+      // Allow-once is per run: clear it so the next composer starts from the
+      // configuration's Trust list, not this run's temporary grants.
+      s.newRunScriptAllow.clear();
       notify("run started; opening it when the record appears");
       s.screen = "run";
       s.page = "runs";
@@ -1331,11 +1296,6 @@ export async function runTui(): Promise<void> {
     let footerCtx = "";
     /** Override for the bottom footer band; new-run uses the body surface. */
     let footerBandTone = "";
-
-    const clipBody = (lines: string[]) => {
-      if (lines.length > bodyH) return lines.slice(0, bodyH);
-      return [...lines, ...Array.from({ length: bodyH - lines.length }, () => "")];
-    };
 
     /* ------------------------------------------------------------- runs */
     if (s.page === "runs" && s.screen === "list") {
@@ -2152,6 +2112,15 @@ export async function runTui(): Promise<void> {
   // the 2s probe timeout on a busy machine).
   void warmServerAvailability("typescript");
 
+  // Nested-repo bootstrap off the render path: a cold start may clone or
+  // create the sibling repo. The footer token updates when it settles.
+  void ensureMetaRepo(l)
+    .then((meta) => {
+      configToken = metaRepoToken(meta.state);
+      draw();
+    })
+    .catch(() => undefined);
+
   // No automatic availability probe timer: probes are manual evidence only.
   process.stdout.on("resize", draw);
   // Background refresh so run counts update without input. Skip while typing
@@ -2171,8 +2140,4 @@ export async function runTui(): Promise<void> {
 }
 
 /* ---------------------------------------------------------------- helpers */
-
-function axisFloorText(axes: Partial<Record<"reasoning" | "code" | "agentic" | "general", number>> | undefined): string {
-  return CAPABILITY_AXES.map((axis) => `${axis[0]!.toUpperCase()}${(axes?.[axis] ?? 0).toFixed(1)}`).join(" ");
-}
 

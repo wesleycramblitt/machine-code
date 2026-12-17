@@ -7,12 +7,12 @@
  * here; the caller supplies the prebuilt index plus a pending-question
  * lookup.
  */
-import { B, BL, C, D, DIM, G, GR, M, PURPLE_BG, R, RED, W, WHITE, Y, ago, agentTone, background, command, dim, fit, fmtMoney, fmtTokens, icon, joinCommands, pad, runIdFromEvent, selected, trunc, visible } from "../format.js";
-import { RUN_GROUP_LABELS, repoLabel, type RunGroup, type RunIndex, type RunRow } from "../runs.js";
+import { B, BL, C, D, DIM, G, M, PURPLE_BG, R, RED, W, WHITE, Y, ago, agentTone, background, command, dim, fit, fmtMoney, fmtTokens, icon, joinCommands, pad, runIdFromEvent, selected, trunc, visible } from "../format.js";
+import { RUN_GROUP_LABELS, type RunGroup, type RunIndex, type RunRow } from "../runs.js";
 import type { RunSummary } from "../../state/runs.js";
 import { isQuestionRun } from "../../state/run-schema.js";
 import { windowedBody, type Viewport } from "./types.js";
-import { ISSUE_STATUS_STYLE, KIND_BG, KIND_FG, issueTone } from "./tones.js";
+import { ISSUE_STATUS_STYLE, KIND_BG, issueTone } from "./tones.js";
 
 export interface RunsListProps extends Viewport {
   runNarrow: boolean;

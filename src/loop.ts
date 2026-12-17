@@ -16,7 +16,7 @@
  */
 import { Agent, type AgentMessage, type AgentTool } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream, type Api, type AssistantMessage, type AssistantMessageEvent, type Context, type Message, type Model, type Usage } from "@earendil-works/pi-ai";
-import { effectiveOutputCeiling, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, DEFAULT_OLLAMA_FIRST_TOKEN_TIMEOUT_MS, type MachineConfig } from "./config.js";
+import { effectiveOutputCeiling, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, type MachineConfig } from "./config.js";
 import { estimateCallCost } from "./catalogue/scoring.js";
 import { estimateTokens, pickWithContext, providerMultiplier, relaxPinForFailure, resolveSelectionContext } from "./select.js";
 import { applyClassification, classifyError, isProviderWideLimit, loadAvailability, saveAvailability } from "./availability.js";
@@ -48,7 +48,7 @@ import { buildEvidence, changedIssuesText, evidenceHandle, MAX_LEDGER_ENTRIES, t
 import { isMaterialProgress, progressActions, progressNudge, repeatReadNudge } from "./context/progress.js";
 import { runCommand } from "./commands/registry.js";
 import type { FinishRequest } from "./tools/finish.js";
-import { gateFailureText, runGates, type GateResult, type GateSpec } from "./verify.js";
+import { gateFailureText, runGates, type GateSpec } from "./verify.js";
 import { vcsSyncCommand } from "./commands/vcs.js";
 
 
@@ -2514,10 +2514,10 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
       // vcs:sync is runner-owned: add it only to the gate command map so the
       // agent can resolve conflicts but cannot start merges on its own.
       // Legacy script:* acceptance gates (build/test are normalized to
-      // gate:* in resolveGates) resolve from the HEAD repo root like every
-      // script spec — never the agent-editable worktree copy. The model's
-      // own map already carries these specs; refresh them from
-      // `input.root` (repo root) so a gate can never pick up a worktree
+      // gate:* in resolveGates) are discovered from the HEAD repo root like
+      // every script spec, because trust is judged against the committed
+      // tree. The model's own map already carries these specs; refresh them
+      // from `input.root` (repo root) so a gate can never pick up a worktree
       // script that was handed in by mistake.
       const gateCommands = new Map(input.commands);
       gateCommands.set(vcsSyncCommand.name, vcsSyncCommand);

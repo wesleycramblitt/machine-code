@@ -4,57 +4,29 @@
  * Split from `src/cli.ts`; behavior unchanged. See `src/cli/common.ts` for
  * shared setup (flags, runtime, formatting, run lookup).
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { layout } from "../paths.js";
-import { loadEnvFiles } from "../env.js";
+import { layout, type Layout } from "../paths.js";
+import { scheduleCommit } from "../meta-repo.js";
 
-import { createModelsCollection, availableChatModels, providerStatuses } from "../models.js";
-import { refreshCatalogue } from "../catalogue/refresh.js";
+import { createModelsCollection, providerStatuses } from "../models.js";
 import { loadCatalogue } from "../catalogue/load.js";
-import { filterModels, siblingOffers, type ModelSort } from "../catalogue/query.js";
-import { snapshotFiles } from "../catalogue/snapshot.js";
-import { pick, axisWeights } from "../select.js";
-import { loadMachineConfig, ConfigError, AGENT_NAMES, SELECTION_TIERS, CAPABILITY_AXES } from "../config.js";
+import { axisWeights } from "../select.js";
+import { loadMachineConfig, ConfigError, AGENT_NAMES, CAPABILITY_AXES } from "../config.js";
 
-import type { CatalogueDocument, CatalogueRow } from "../catalogue/types.js";
-import { RunRecorder, listRuns, listAllRuns, readRun, registerProject, reconcileRun, pruneRuns, listProjects, sendControl, waitForControlAck, isPidAlive, isActiveStatus, type RunStatus, type RunSummary } from "../state/runs.js";
-import { appendInbox, readInbox, latestUnansweredQuestion } from "../state/question.js";
-import { summarizeRun, readStateView } from "../state/outcome.js";
-import { isTimelineEvent } from "../tui/timeline.js";
-import { loadTranscript, repairResumeTail } from "../state/transcript.js";
-import { runProc } from "../proc.js";
-import { agentDef, type AgentName } from "../agents.js";
-import { resolveAgent, resolveAgentConfig, type AgentConfig } from "../agents/config.js";
-import { runLoop, type RunLoopResult } from "../loop.js";
-import { resolveGates, runGates } from "../verify.js";
-import { defaultSkillsFor } from "../context/references.js";
-import { allCommands } from "../commands/registry.js";
-import { createWorktree, removeWorktree, pruneWorktrees, recreateWorktreeFromBranch, branchExists, branchCheckedOutAt, mainWorktreeRoot, reusableWorktreeOwner, WorktreeError } from "../worktree.js";
-import { loadAvailability, saveAvailability } from "../availability.js";
-import { applyProbeResult, probeTarget, targetFor } from "../availability/probe.js";
+import { agentDef } from "../agents.js";
+import { loadAvailability } from "../availability.js";
 
-import { latestProcessRecords } from "../processes/registry.js";
-import { readLogTail } from "../processes/logs.js";
-import { reconcileProcessRecords } from "../processes/reconcile.js";
-import { deleteRun } from "../state/run-delete.js";
-import { ProcessSupervisor, terminateAllProcesses, terminateProcessRecord } from "../processes/supervisor.js";
-import { filterRuns, sortRuns, type RunFilter } from "../tui/status.js";
-import { readSpendSummary, spendDays, spendBar, type SpendBucket } from "../spend.js";
-import { buildRunIndex, repoLabel, repoOf, type RunGroup, type RunRow } from "../tui/runs.js";
-import { listArtifacts, artifactSummary, resolveArtifact, artifactPath, artifactExists } from "../artifacts/registry.js";
+import { listArtifacts, artifactSummary, resolveArtifact, artifactExists } from "../artifacts/registry.js";
 import { artifactPeek } from "../context/preview.js";
-import { changesFor, contextUsage, exceededLimits, readContextManifest, relatedRuns, runMetrics, thinkingChunks, touchedPaths } from "../report/run.js";
-import { buildSettings, settingsFileFor } from "../tui/settings.js";
-import { fundedProviderIds, loadProviderDefinitions, packageDataDir } from "../data.js";
-import { runTui } from "../tui.js";
+import { buildSettings } from "../tui/settings.js";
+import { fundedProviderIds } from "../data.js";
 import { SEARCH_EXCLUDES } from "../tools/safety.js";
 import { BASE_CLIS, findOnPath, installClis, SELF_BIN, type InstallMethod } from "../install.js";
 import { allServers, formatServerList, lspStatusForPaths, serverAvailable, serverForLanguage } from "../lsp/index.js";
 
-import { fail, parseFlags, loadRuntime, type Runtime } from "./common.js";
+import { fail, parseFlags } from "./common.js";
 
 export async function cmdInit(): Promise<number> {
   const l = layout();
@@ -137,6 +109,8 @@ export async function cmdInit(): Promise<number> {
       "utf8",
     );
     process.stdout.write(`wrote ${l.policyFile}\n`);
+    // policy.toml lives in the nested repo; record it when that repo exists.
+    scheduleCommit(l.repoRoot, ["policy.toml"], "Add repo policy");
   }
 
   try {
@@ -499,6 +473,24 @@ export function tomlString(value: string): string {
   return JSON.stringify(value);
 }
 
+/** Append a Trust entry for a repo-relative script path, idempotently. The
+ * write is committed surgically so the nested repo records the trust change. */
+function trustScript(l: Layout, name: string, rel: string): boolean {
+  const file = join(l.repoDir, "allowed_scripts.toml");
+  const entry = `[[script]]\nname = ${tomlString(name)}\npath = ${tomlString(rel)}\n`;
+  let text = "";
+  try {
+    text = existsSync(file) ? readFileSync(file, "utf8") : "";
+  } catch {
+    text = "";
+  }
+  if (new RegExp(`^name\\s*=\\s*["']${name}["']`, "m").test(text)) return false;
+  mkdirSync(l.repoDir, { recursive: true });
+  writeFileSync(file, `${text.replace(/\n*$/, "\n")}${text.trim() ? "\n" : ""}${entry}`, "utf8");
+  scheduleCommit(l.repoRoot, ["allowed_scripts.toml"], `Trust script ${name}`);
+  return true;
+}
+
 export function cmdTools(argv: string[]): number {
   const { flags, positional } = parseFlags(argv);
   const l = layout();
@@ -537,7 +529,9 @@ export function cmdTools(argv: string[]): number {
         ].join("\n"),
         "utf8",
       );
+      const trustEntry = trustScript(l, name, rel);
       process.stdout.write(`created ${rel}\nmanifest ${manifest.slice(l.repoRoot.length + 1)}\n`);
+      if (trustEntry) process.stdout.write(`trusted as script:${name} in .machine_code/allowed_scripts.toml\n`);
       return 0;
     }
     const dir = join(l.repoDir, "tools");
@@ -630,7 +624,8 @@ export function cmdConfig(argv: string[]): number {
       targetArg === "repo" ? l.policyFile :
       targetArg === "catalogue" ? l.catalogueFile :
       targetArg === "tools" ? join(l.repoDir, "tools") :
-      targetArg === "scripts" ? join(l.repoDir, "scripts") :
+      targetArg === "scripts" ? join(l.repoDir, "allowed_scripts.toml") :
+      targetArg === "gates" ? join(l.repoDir, "gates.toml") :
       resolve(targetArg);
     const editor = process.env.EDITOR || process.env.VISUAL;
     if (!editor) {
@@ -640,7 +635,7 @@ export function cmdConfig(argv: string[]): number {
     const result = spawnSync(`${editor}`, [target], { stdio: "inherit", shell: false });
     return result.status ?? 0;
   }
-  fail("usage: machine_code config [paths|show|edit [machine|repo|catalogue|tools|scripts|path]]");
+  fail("usage: machine_code config [paths|show|edit [machine|repo|catalogue|tools|scripts|gates|path]]");
 }
 
 /* --------------------------------------------------------------- correction */

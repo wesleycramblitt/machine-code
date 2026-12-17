@@ -2,18 +2,25 @@
  * machine_code — project scripts as runner-owned commands.
  *
  * `scripts/` is the command surface. A top-level script named `build.sh`
- * becomes `script:build`; `test.sh` becomes `script:test`; any custom name is
- * `script:<name>`. There is no project TOML and no manifest: the executable
- * file is the configuration. The first comment line is the description.
+ * becomes `script:build`; any custom name is `script:<name>`. The first
+ * comment line is the description. Discovery also covers the legacy
+ * `.machine_code/scripts` tree and anything granted Trust by
+ * `allowed_scripts.toml` (a path anywhere on disk, or a named inline command).
  *
- * Discovery is pinned to the root the caller passes — always the repository
- * HEAD root, never a run worktree. The worktree is agent-editable, so a
- * script written or edited there mid-run must never enter a command map or
- * execute this run (it takes effect next run, after merge); preapproved
- * repo-root scripts are the trusted surface. Specs therefore carry absolute
- * paths to the HEAD files. The spawn `cwd` is the caller's root: the
- * worktree for an engineer run (scripts that work relative to the tree
- * being built), the repo root for sudo and other untracked runs.
+ * Scripts are untrusted by default. A script runs only when it is listed in
+ * `.machine_code/allowed_scripts.toml` (Trust) or allowed for one run
+ * (`ctx.scriptAllow`, the composer's "allow once"); everything else refuses
+ * with a blocked message.
+ *
+ * Discovery is pinned to the root the caller passes — the repository HEAD
+ * root, never a run worktree — because trust and blob identity are judged
+ * against the committed tree. Execution follows the tree the run is working
+ * in: the spawn `cwd` is the caller's root (the worktree for an engineer run,
+ * the repo root for sudo and other untracked runs), and a repo script
+ * executes the worktree's own copy, which must be byte-identical to the
+ * committed blob. That keeps `$0`, `dirname "$0"`, and relative paths inside
+ * the run tree instead of reaching back into the parent checkout. Scripts see
+ * `MC_WORKTREE` (the run tree) and `MC_ROOT` (the main checkout).
  *
  * Acceptance gates are NOT scripts: they are the `gate:build`/`gate:test`
  * commands backed by gates.toml in the nested repo, normalized from

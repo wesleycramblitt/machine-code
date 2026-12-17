@@ -7,18 +7,9 @@
  * (strict|precise|adaptive|autonomous).
  */
 import type { AgentConfigOverrides } from "../config.js";
-import {
-  AGENT_NAMES,
-  agentDef,
-  hasModePrompt,
-  roleDefaultMode,
-  roleDefaults as roleDefaultsData,
-  roleModes,
-  type AgentDef,
-  type AgentName,
-} from "../agents.js";
+import { agentDef, hasModePrompt, roleDefaultMode, roleDefaults as roleDefaultsData, roleModes, type AgentDef, type AgentName } from "../agents.js";
 import type { Layout } from "../paths.js";
-import { hasRepoScript } from "../plan/issues.js";
+import { hasGate } from "../gates-config.js";
 import type { CoreToolName } from "../tools/index.js";
 import { capabilitiesFor, type Capability } from "../policy/capabilities.js";
 
@@ -151,7 +142,7 @@ export function testPromptLine(
 ): string | null {
   if (verification === undefined) return null;
   if (verification === "verified") {
-    return "This issue is verified: use the verified-testing skill and practice TDD — write the tests with the change. Never run them yourself; the runner executes script:test after finish.";
+    return "This issue is verified: use the verified-testing skill and practice TDD — write the tests with the change. Never run them yourself; the runner executes gate:test after finish.";
   }
   return hasTests
     ? "Do not write tests for this issue — code only. Never run test commands; the runner owns verification."
@@ -251,8 +242,8 @@ export function resolveAgent(
       : modeOwnsContract
         ? null
         : role === "engineer"
-          ? testPromptLine(opts.verification, hasRepoScript(layout, "test"))
-          : hasRepoScript(layout, "test")
+          ? testPromptLine(opts.verification, hasGate(layout.repoRoot, "test"))
+          : hasGate(layout.repoRoot, "test")
             ? null
             : "This repo has no test runner, so never hunt for test files or test commands.";
   const prompt = composePrompt(def, config, tools) + (testLine ? `\n${testLine}` : "");

@@ -322,7 +322,7 @@ export function issueCommands(root: string): CommandSpec[] {
         depends: { type: "string", description: "Comma-separated dependency slugs." },
         files: { type: "string", required: true, description: "REQUIRED for features/bugs: comma-separated repo paths or globs the issue touches." },
         tags: { type: "string", description: "Comma-separated tags." },
-        acceptance: { type: "string", required: true, description: "REQUIRED for features/bugs: comma-separated gate commands (e.g. script:build)." },
+        acceptance: { type: "string", required: true, description: "REQUIRED for features/bugs: comma-separated gate commands from .machine_code/gates.toml (e.g. gate:build)." },
         verify: { type: "string", description: "Legacy alias for acceptance." },
         post: { type: "string", description: "Optional comma-separated post-merge scripts: work that must always run after this issue merges (e.g. \"script:sync, script:release\"). Each entry: script:<name> followed by argv tokens (no commas/quoting inside an entry). Features/bugs only." },
         verification: { type: "string", description: "direct | verified." },
@@ -404,7 +404,7 @@ export function issueCommands(root: string): CommandSpec[] {
           return { text: "--verification must be direct|verified", isError: true };
         }
         // Features/bugs must name their footprint and gate explicitly. The
-        // plan layer would silently default these (script:build, no files),
+        // plan layer would silently default these (gate:build, no files),
         // which lets placeholders pass issue-curation:verify.
         if (kind !== "ideas") {
           const files = asList(args.files);
@@ -413,7 +413,7 @@ export function issueCommands(root: string): CommandSpec[] {
           }
           const acceptance = asList(args.acceptance) ?? asList(args.verify);
           if (!acceptance || acceptance.length === 0) {
-            return { text: `issue:create requires acceptance for ${kind} (e.g. acceptance: "script:build"); name the gate that proves it`, isError: true };
+            return { text: `issue:create requires acceptance for ${kind} (e.g. acceptance: "gate:build"); name the gate that proves it`, isError: true };
           }
           const postEntries = asList(args.post) ?? [];
           const badPost = postScriptErrors(kind, postEntries);

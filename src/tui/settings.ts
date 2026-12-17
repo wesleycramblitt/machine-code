@@ -202,7 +202,9 @@ export function buildSettings(
     { id: "path.policy", section: "paths", label: "Repo policy", value: layout.policyFile, file: layout.policyFile, editable: true },
     { id: "path.catalogue", section: "paths", label: "Catalogue", value: layout.catalogueFile, file: layout.catalogueFile, editable: false },
     { id: "path.tools", section: "paths", label: "Repo tools", value: `${layout.repoDir}/tools`, file: `${layout.repoDir}/tools`, editable: false },
-    { id: "path.scripts", section: "paths", label: "Repo scripts", value: `${layout.repoDir}/scripts`, file: `${layout.repoDir}/scripts`, editable: false },
+    { id: "path.scripts", section: "paths", label: "Repo scripts", value: `${layout.repoRoot}/scripts`, file: `${layout.repoRoot}/scripts`, editable: false },
+    { id: "path.gates", section: "paths", label: "Gates config", value: `${layout.repoDir}/gates.toml`, file: `${layout.repoDir}/gates.toml`, editable: true },
+    { id: "path.scriptTrust", section: "paths", label: "Script trust", value: `${layout.repoDir}/allowed_scripts.toml`, file: `${layout.repoDir}/allowed_scripts.toml`, editable: true },
     { id: "path.spend", section: "paths", label: "Spend ledger", value: `${layout.home}/spend.jsonl`, file: `${layout.home}/spend.jsonl`, editable: false },
   );
 

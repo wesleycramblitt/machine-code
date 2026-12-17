@@ -6,7 +6,7 @@
  * (exact-row frame assembly, painting, cursor placement); these return
  * lines. Shared by every page so navigation looks identical everywhere.
  */
-import { B, C, D, G, GR, R, W, Y, background, command, fit, joinCommands, trunc, visible, wrapCommands, wrapPlain, wrapTokenList, type UiTheme } from "../format.js";
+import { B, C, D, GR, R, Y, background, command, joinCommands, trunc, visible, wrapCommands, wrapPlain, wrapTokenList, type UiTheme } from "../format.js";
 
 export interface PageTab {
   id: string;

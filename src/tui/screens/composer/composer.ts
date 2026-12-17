@@ -17,11 +17,11 @@ import {
   agentTone, background, command, commandBadge, contextTone, fit,
   fmtContext, fmtMoney, fmtTokens, joinCommands, modelPriceText, modelReasonLabel,
   modelReasonRank, modelReasonText, selected, trunc, visible,
-  wrapCommands, wrapText, wrapTokenList,
+  wrapText, wrapTokenList,
 } from "../../format.js";
 import { withCursor } from "../../edit.js";
 import { layout } from "../../../paths.js";
-import { ENGINEER_WORK_STATUSES, findIssue, listIssues, singleLine, ISSUE_KINDS } from "../../../plan/issues.js";
+import { ENGINEER_WORK_STATUSES, findIssue, listIssues, singleLine } from "../../../plan/issues.js";
 import { resolveAgent } from "../../../agents/config.js";
 import { roleSkillPresets } from "../../../agents.js";
 import { defaultSkillsFor, resolveSkillMode, skillMetas, type SkillMode } from "../../../context/references.js";
@@ -39,7 +39,6 @@ import { trustedScriptNames } from "../../../scripts-config.js";
 import { skillListItems, toolListItems, tokensForChars } from "../../tools.js";
 import { loadAvailability } from "../../../availability.js";
 import { clipLines } from "../types.js";
-import type { ForkedRunSettings } from "../../fork.js";
 import type { ComposerFrame, ComposerProps, ContextPanelItem } from "./types.js";
 
 export function renderComposer(props: ComposerProps): ComposerFrame {
@@ -415,7 +414,6 @@ export function renderComposer(props: ComposerProps): ComposerFrame {
   // so re-sorting would only make rows and the cursor jump on toggle.
   // No "role" terminology: the floor/fit panes show the plain effective number
   // (agent default when no explicit override is set).
-  const floorText = run.floors === "role" ? (ap ? String(ap.minFit) : run.floors) : run.floors;
   const fitText = run.minFit === undefined ? (ap ? String(ap.minFit) : "?") : String(run.minFit);
   const estimateCost = preview.estimate
     ? fmtMoney(

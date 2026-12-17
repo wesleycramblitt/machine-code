@@ -13,24 +13,7 @@ import { webFetchTool } from "./web-fetch.js";
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { runProc } from "../proc.js";
-import {
-  READ_CAP_BYTES,
-  SEARCH_CAP_BYTES,
-  ToolError,
-  assertRegularFile,
-  capText,
-  excludeGlobs,
-  expandGlobBraces,
-  globToRegExp,
-  isBinaryFile,
-  isIssuesPath,
-  isSecretPath,
-  issuesWriteError,
-  missingFileHint,
-  numberLinesCapped,
-  resolveWithin,
-  toRelative,
-} from "./safety.js";
+import { SEARCH_CAP_BYTES, ToolError, assertRegularFile, capText, excludeGlobs, expandGlobBraces, globToRegExp, isBinaryFile, isIssuesPath, isSecretPath, issuesWriteError, missingFileHint, numberLinesCapped, resolveWithin, toRelative } from "./safety.js";
 import {
   buildRepoMap,
   extractSymbols,
@@ -2022,8 +2005,9 @@ export function commandTool(ctx: ToolContext): AgentTool<typeof CommandParams> {
           );
         }
         // Repo scripts (script:<name>) are a different surface from gates:
-        // runnable operational commands pinned to the HEAD repo root (the
-        // worktree copy never executes; see src/commands/scripts.ts).
+        // runnable operational commands, trust-gated by allowed_scripts.toml
+        // and executed from the run tree's own committed copy (see
+        // src/commands/scripts.ts).
         // Mutating roles may run them — an engineer regenerating assets or
         // syncing a mirror is doing the issue's work, not proving a gate.
         // The code:write check below enforces this; the generic read-only

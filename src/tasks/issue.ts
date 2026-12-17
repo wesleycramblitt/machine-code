@@ -2,21 +2,19 @@
  * machine_code — issue lifecycle tasks: move statuses, plan batch waves,
  * approve (merge + done), delete.
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { rmSync } from "node:fs";
 import type { Layout } from "../paths.js";
 import { runProc } from "../proc.js";
-import { branchCheckedOutAt, branchExists, branchState, defaultBaseBranch, mainWorktreeRoot, removeWorktree, withMergeLock, type BranchState } from "../worktree.js";
-import { listAllRuns, listRuns, reconcileRun, RunRecorder, type RunSummary } from "../state/runs.js";
+import { branchCheckedOutAt, branchExists, branchState, defaultBaseBranch, mainWorktreeRoot, withMergeLock, type BranchState } from "../worktree.js";
+import { listAllRuns, listRuns, reconcileRun, type RunSummary } from "../state/runs.js";
 import { overlapFootprints } from "../plan/overlap.js";
-import { findIssue, listIssues, moveIssue, writeIssue, type Issue, type IssueKind, type IssueStatus, parseKind, legalStatus, ISSUE_KINDS, statusesForKind, isExternalDep, parseExternalDep } from "../plan/issues.js";
+import { findIssue, listIssues, moveIssue, type Issue, legalStatus, isExternalDep } from "../plan/issues.js";
 import { runItemId } from "../plan/lifecycle.js";
 import { runMainBuild } from "../commands/build.js";
 import { allCommands } from "../commands/registry.js";
 import { parsePostEntry, resolvePostScripts, runGates, type GateResult } from "../verify.js";
 import type { ProcessSupervisor } from "../processes/supervisor.js";
 import { syncWorktreeWithMain } from "./sync.js";
-import { slugify } from "../plan/slug.js";
 import type { TaskPacket } from "../packet.js";
 
 function mainRoot(layout: Layout): Promise<string> {
@@ -439,4 +437,4 @@ export async function deleteIssue(layout: Layout, slug: string, opts: { force?: 
   }
 }
 
-export { parseKind, legalStatus };
+export { legalStatus };

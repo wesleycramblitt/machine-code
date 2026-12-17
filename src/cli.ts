@@ -26,7 +26,10 @@ async function main(): Promise<void> {
   if (command && !["help", "--help", "-h", "version", "--version", "init", "tui"].includes(command)) {
     const { ensureMetaRepo } = await import("./meta-repo.js");
     const { layout } = await import("./paths.js");
-    await ensureMetaRepo(layout());
+    // Only issue-reading/writing commands pay for a fetch; a status or model
+    // listing must not wait on the network.
+    const pulls = new Set(["run", "build", "issue", "issues", "approve", "regates", "plan", "delete", "resume", "respond", "correct", "fork"]);
+    await ensureMetaRepo(layout(), { pull: pulls.has(command) });
   }
   let code: number;
   switch (command) {

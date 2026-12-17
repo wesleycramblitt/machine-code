@@ -20,7 +20,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync, cpSync, mkdtempSync, rmSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import type { Layout } from "./paths.js";
 import { runProc, type ProcResult } from "./proc.js";
 
@@ -150,14 +150,6 @@ export async function ghOwner(): Promise<string | null> {
   return owner.length > 0 ? owner : null;
 }
 
-/** gh auth token — resolved at runtime, never stored in config or on disk. */
-export async function ghToken(): Promise<string | null> {
-  const result = await gh(["auth", "token"]);
-  if (result.code !== 0) return null;
-  const token = result.stdout.trim();
-  return token.length > 0 ? token : null;
-}
-
 /** Local-only view of the nested repo: no network, safe for render paths. */
 export function metaRepoInfo(layout: Layout): MetaRepoInfo {
   const initialized = existsSync(join(layout.repoDir, ".git"));
@@ -230,14 +222,20 @@ async function initLocal(layout: Layout, remote: string): Promise<boolean> {
 /**
  * Ensure `<repo>/.machine_code/` is a git repo paired with
  * `<parent>_machine_code` on GitHub. Best-effort: always returns an info
- * object, never throws. Pass `forceOffline` to skip network entirely.
+ * object, never throws. `offline` skips the network entirely; `pull` decides
+ * whether an already-synced repo fetches first (only commands that read or
+ * write issues need it — a status listing must not wait on the network).
  */
-export async function ensureMetaRepo(layout: Layout, forceOffline = false): Promise<MetaRepoInfo> {
+export async function ensureMetaRepo(
+  layout: Layout,
+  options: { offline?: boolean; pull?: boolean } = {},
+): Promise<MetaRepoInfo> {
+  const { offline = false, pull = true } = options;
   const current = metaRepoInfo(layout);
   if (current.initialized && current.state === "synced") {
     // Event-driven sync while we are here: startup and any command that
     // bootstraps may pick up issues/config another machine pushed.
-    if (!forceOffline) await metaRepoPull(layout);
+    if (pull && !offline) await metaRepoPull(layout);
     return current;
   }
 
@@ -245,7 +243,7 @@ export async function ensureMetaRepo(layout: Layout, forceOffline = false): Prom
   if (!name) {
     return { ...current, state: "local", reason: "no origin remote; local only" };
   }
-  if (forceOffline) {
+  if (offline) {
     return { ...current, name, state: "local", reason: "offline; local only" };
   }
 
@@ -373,9 +371,4 @@ export function metaRepoToken(state: MetaRepoState): string {
 /** Re-exported for tests that need the derived name without a Layout. */
 export function siblingRepoName(name: string): string {
   return `${name}_machine_code`;
-}
-
-/** Convenience: basename of a remote URL (used by tests). */
-export function remoteBasename(url: string): string {
-  return basename(url.replace(/\.git$/, ""));
 }

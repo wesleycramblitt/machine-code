@@ -5,15 +5,13 @@
  * `verify` list is the gate set. There are no packet files.
  */
 import { spawn } from "node:child_process";
-import { join } from "node:path";
 import { layout } from "../paths.js";
-import { loadEnvFiles } from "../env.js";
 import { RunRecorder, listRuns, reconcileRun, registerProject } from "../state/runs.js";
 import { createWorktree, reusableWorktreeOwner, refreshReusedWorktree, WorktreeError } from "../worktree.js";
 import { loadAvailability } from "../availability.js";
 import { ProcessSupervisor } from "../processes/supervisor.js";
 import { shutdownAll } from "../lsp/index.js";
-import { runLoop, type RunLoopResult } from "../loop.js";
+import { runLoop } from "../loop.js";
 import { resolveAgent } from "../agents/config.js";
 import { gateFailureText, resolveGates, withSyncGate } from "../verify.js";
 import { allCommands } from "../commands/registry.js";
@@ -161,7 +159,6 @@ export async function cmdIssue(argv: string[]): Promise<number> {
     if (!issue) fail(`no issue ${slug}`);
     if (!legalStatus(issue.kind, to)) fail(`invalid status ${JSON.stringify(to)} for ${issue.kind}`);
     const moved = moveIssue(l, issue.slug, to as IssueStatus);
-    const status = to as IssueStatus;
     process.stdout.write(`moved ${issue.slug} → ${moved?.rel ?? ""}\n`);
     return 0;
   }

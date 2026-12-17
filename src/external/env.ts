@@ -5,8 +5,8 @@
  * Mounts are declared in TOML so the repo file is tracked and a `git pull` is
  * enough on another machine:
  *
- *   <repo>/mounts.toml             tracked, repo root, repo defaults
- *   ~/.machine_code/mounts.toml    machine-local overrides and extras
+ *   <repo>/.machine_code/mounts.toml   tracked in the nested repo, repo defaults
+ *   ~/.machine_code/mounts.toml        machine-local overrides and extras
  *
  * Both files use the same schema:
  *
@@ -76,8 +76,12 @@ interface RawMount {
 }
 
 const NAME_RE = /^[A-Za-z0-9-]+$/;
-const REPO_CONFIG = "mounts.toml";
-const REPO_CONFIG_LABEL = REPO_CONFIG;
+/** Mounts live in the nested repo, so they travel with the project's config
+ * rather than the parent repo. The old repo-root file is still read once so a
+ * half-migrated repo keeps working. */
+const REPO_CONFIG = join(".machine_code", "mounts.toml");
+const LEGACY_REPO_CONFIG = "mounts.toml";
+const REPO_CONFIG_LABEL = ".machine_code/mounts.toml";
 const MACHINE_CONFIG_LABEL = "machine mounts.toml";
 
 /** Deprecated descriptor directory, kept only so existing repos keep working. */
@@ -373,10 +377,12 @@ export function getExternalMounts(repoRoot: string): ExternalScanResult {
   }
   const warnings: string[] = [];
   const repoConfig = join(repoRoot, REPO_CONFIG);
+  const legacyRepoConfig = join(repoRoot, LEGACY_REPO_CONFIG);
+  const usingLegacyRepoConfig = !existsSync(repoConfig) && existsSync(legacyRepoConfig);
   // Once a repo has a tracked config, legacy descriptors are ignored rather
   // than merged: a half-migrated repo must not silently keep two sources, and
   // vendored `external/` trees can contain unrelated markdown.
-  const legacy = existsSync(repoConfig) ? [] : readLegacyMounts(repoRoot, warnings);
+  const legacy = existsSync(repoConfig) || usingLegacyRepoConfig ? [] : readLegacyMounts(repoRoot, warnings);
   const layers: Array<{
     origin: ExternalMount["origin"];
     scope: EnvScope;
@@ -387,14 +393,20 @@ export function getExternalMounts(repoRoot: string): ExternalScanResult {
     {
       origin: "repo",
       scope: "repo",
-      label: REPO_CONFIG_LABEL,
-      entries: readTomlMounts(repoConfig, REPO_CONFIG_LABEL, warnings),
+      label: usingLegacyRepoConfig ? LEGACY_REPO_CONFIG : REPO_CONFIG_LABEL,
+      entries: readTomlMounts(
+        usingLegacyRepoConfig ? legacyRepoConfig : repoConfig,
+        usingLegacyRepoConfig ? LEGACY_REPO_CONFIG : REPO_CONFIG_LABEL,
+        warnings,
+      ),
     },
     {
       origin: "machine",
       scope: "machine",
       label: MACHINE_CONFIG_LABEL,
-      entries: readTomlMounts(join(machineHome(), REPO_CONFIG), MACHINE_CONFIG_LABEL, warnings),
+      // The machine file stays directly under the machine home; only the
+      // repo file lives inside .machine_code/.
+      entries: readTomlMounts(join(machineHome(), "mounts.toml"), MACHINE_CONFIG_LABEL, warnings),
     },
   ];
 
