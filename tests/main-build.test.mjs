@@ -1,7 +1,8 @@
 /**
- * The merge-time main build is the Makefile gate, never a project script.
- * A repo with no Makefile has nothing to run and passes with a warning; a
- * failing scripts/build.sh must not be executed by the harness.
+ * The merge-time main build is `gate:build`, whose shell text comes from
+ * .machine_code/gates.toml — never a Makefile or a project script. A repo with
+ * no build command has nothing to run and passes with a warning; a failing
+ * scripts/build.sh must not be executed by the harness.
  *
  * No network or provider calls. Run with: npm test
  */
@@ -13,8 +14,13 @@ import { join } from "node:path";
 
 import { runMainBuild } from "../dist/commands/build.js";
 
+function gates(root, build) {
+  mkdirSync(join(root, ".machine_code"), { recursive: true });
+  writeFileSync(join(root, ".machine_code", "gates.toml"), `[gates]\nbuild = ${JSON.stringify(build)}\n`, "utf8");
+}
+
 describe("runMainBuild", () => {
-  it("skips with a warning when there is no Makefile, without running scripts/build.sh", async () => {
+  it("skips with a warning when gates.toml has no build, without running scripts/build.sh", async () => {
     const root = mkdtempSync(join(tmpdir(), "mc-main-build-skip-"));
     try {
       const marker = join(root, "script-ran");
@@ -28,17 +34,17 @@ describe("runMainBuild", () => {
       const result = await runMainBuild(root);
       assert.equal(result.ok, true);
       assert.equal(result.skipped, true);
-      assert.match(result.text, /skipped, no Makefile/);
+      assert.match(result.text, /no build command in gates\.toml/);
       assert.equal(existsSync(marker), false, "scripts/build.sh must not run");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
 
-  it("runs the Makefile build target when it exists", async () => {
+  it("runs the configured build command when it exists", async () => {
     const root = mkdtempSync(join(tmpdir(), "mc-main-build-pass-"));
     try {
-      writeFileSync(join(root, "Makefile"), "build:\n\t@true\n", "utf8");
+      gates(root, "true");
       const result = await runMainBuild(root);
       assert.equal(result.ok, true);
       assert.equal(result.skipped, undefined);
@@ -47,10 +53,10 @@ describe("runMainBuild", () => {
     }
   });
 
-  it("fails when the Makefile build target fails", async () => {
+  it("fails when the configured build command fails", async () => {
     const root = mkdtempSync(join(tmpdir(), "mc-main-build-fail-"));
     try {
-      writeFileSync(join(root, "Makefile"), "build:\n\t@false\n", "utf8");
+      gates(root, "false");
       const result = await runMainBuild(root);
       assert.equal(result.ok, false);
     } finally {

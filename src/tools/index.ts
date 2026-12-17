@@ -2007,16 +2007,15 @@ export function commandTool(ctx: ToolContext): AgentTool<typeof CommandParams> {
         if (params.name === "exec:run" && !(ctx.capabilities ?? []).includes("sudo:exec")) {
           return fail(`exec:run requires the sudo:exec capability; only the sudo agent may run shell commands`);
         }
-        // Acceptance gates are the Makefile targets (make:build, make:test,
-        // …), runner-owned and run after finish — never by the model.
-        // Builds print nothing on success, so a model that can run them
-        // re-runs passing builds for reassurance and burns turns in a build
-        // loop; worse, a mid-run gate pass proves nothing the runner did
-        // not execute itself. Gates call runCommand directly and are
-        // unaffected by this refusal.
-        if (params.name.startsWith("make:") && params.action === "run") {
+        // Acceptance gates (gate:build, gate:test) are runner-owned and run
+        // after finish — never by the model. Builds print nothing on success,
+        // so a model that can run them re-runs passing builds for reassurance
+        // and burns turns in a build loop; worse, a mid-run gate pass proves
+        // nothing the runner did not execute itself. Gates call runCommand
+        // directly and are unaffected by this refusal.
+        if (params.name.startsWith("gate:") && params.action === "run") {
           return fail(
-            `${params.name} runs in gates after finish; models cannot run Makefile gates. ` +
+            `${params.name} runs in gates after finish; models cannot run gates. ` +
             `Finish the change and the gates run it — gate output comes back to you if it fails.`,
           );
         }
@@ -2079,7 +2078,7 @@ export function commandTool(ctx: ToolContext): AgentTool<typeof CommandParams> {
           return fail(`issue:delete is human-only; no role may call it in normal work`);
         }
         // Repo-root scripts are the operational surface, not gates (see the
-        // make:* refusal above). Only code:write holders (engineer, sudo)
+        // gate:* refusal above). Only code:write holders (engineer, sudo)
         // may run them; read-only roles get this specific refusal instead
         // of the generic mutation gate below.
         if (params.name.startsWith("script:") && params.action === "run" && !codeWrite) {

@@ -2511,7 +2511,7 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
       // vcs:sync is runner-owned: add it only to the gate command map so the
       // agent can resolve conflicts but cannot start merges on its own.
       // Legacy script:* acceptance gates (build/test are normalized to
-      // make:* in resolveGates) resolve from the HEAD repo root like every
+      // gate:* in resolveGates) resolve from the HEAD repo root like every
       // script spec — never the agent-editable worktree copy. The model's
       // own map already carries these specs; refresh them from
       // `input.root` (repo root) so a gate can never pick up a worktree

@@ -295,7 +295,7 @@ async function ensureNodeModules(path: string): Promise<void> {
 /**
  * Copy the main checkout's `.env` into the worktree when one exists there.
  * `.env` is machine-local and gitignored, so a fresh worktree never has
- * one — but repo scripts and Makefile targets that source `$ROOT/.env`
+ * one — but repo scripts and gate commands that source `$ROOT/.env`
  * (sync targets, voice generation, …) fail or resolve wrong paths without
  * it. A copy, not a symlink: the run's `.env` is its own snapshot, and an
  * agent edit inside the worktree must never rewrite the main checkout's.

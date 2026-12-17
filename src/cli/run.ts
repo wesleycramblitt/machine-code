@@ -1170,7 +1170,7 @@ export async function cmdRun(argv: string[]): Promise<number> {
       // Model map: core + issues + reference + HEAD repo-root scripts.
       // Scripts are runnable operational commands for mutating roles
       // (dispatch in src/tools/index.ts gates on code:write); acceptance
-      // gates are the Makefile make:* commands and resolve separately.
+      // gates are the gate:* commands from gates.toml and resolve separately.
       commands: allCommands(l, { scriptsRoot: l.repoRoot }),
       requireProvider,
       requireModel,
@@ -1225,7 +1225,7 @@ export async function cmdRun(argv: string[]): Promise<number> {
       // Model map: core + issues + reference + HEAD repo-root scripts.
       // Scripts are runnable operational commands for mutating roles
       // (dispatch in src/tools/index.ts gates on code:write); acceptance
-      // gates are the Makefile make:* commands and resolve separately.
+      // gates are the gate:* commands from gates.toml and resolve separately.
       commands: allCommands(l, { scriptsRoot: l.repoRoot }),
       requireProvider,
       requireModel,
@@ -1645,7 +1645,7 @@ export async function cmdResume(id: string | undefined, argv: string[]): Promise
   const gateCommands = allCommands(l2, { scriptsRoot: l2.repoRoot });
   // Model map includes HEAD repo-root scripts (runnable operational
   // commands for mutating roles; the worktree copy never executes — see
-  // src/commands/scripts.ts). Gates resolve make:* on their own map.
+  // src/commands/scripts.ts). Gates resolve gate:* on their own map.
   const commands = allCommands(l2, { scriptsRoot: l2.repoRoot });
   const recorder = RunRecorder.reopen(l2, s);
   if (recorderPatchWorktree) {

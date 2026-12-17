@@ -15,8 +15,8 @@
  * worktree for an engineer run (scripts that work relative to the tree
  * being built), the repo root for sudo and other untracked runs.
  *
- * Acceptance gates are NOT scripts: they are the repo-root Makefile targets
- * (`make:build`, `make:test`, … in the command registry), normalized from
+ * Acceptance gates are NOT scripts: they are the `gate:build`/`gate:test`
+ * commands backed by gates.toml in the nested repo, normalized from
  * legacy `script:build`/`script:test` acceptance names. Scripts are the
  * runnable surface — from the engineer's side, ways to do the job
  * faster: streamlined builds and code/asset generation in one call,

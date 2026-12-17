@@ -18,7 +18,7 @@
  *
  *   priority: high
  *   tags: tui, perf
- *   acceptance: script:build
+ *   acceptance: gate:build
  *
  *   # Make lookups fast
  *
@@ -32,6 +32,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync
 import { randomBytes, createHash } from "node:crypto";
 import { join, resolve, sep } from "node:path";
 import { parse } from "smol-toml";
+import { hasGate } from "../gates-config.js";
 import type { Layout } from "../paths.js";
 import { slugify } from "./slug.js";
 
@@ -87,6 +88,12 @@ export const CURATION_GATES: readonly string[] = [
  * when the role was renamed; stored issues keep working without a migration. */
 const LEGACY_GATES: Record<string, string> = {
   "research:verify": "issue-curation:verify",
+  // Gates now come from .machine_code/gates.toml. Stored issues still carry
+  // the old script:/make: names; normalize them on read.
+  "script:build": "gate:build",
+  "script:test": "gate:test",
+  "make:build": "gate:build",
+  "make:test": "gate:test",
 };
 
 export function normalizeGate(gate: string): string {
@@ -127,7 +134,7 @@ export function gateErrors(kind: IssueKind, acceptance: readonly string[]): stri
     .filter((gate) => CURATION_GATES.includes(gate))
     .map(
       (gate) =>
-        `${gate} proves a curation run, not a build — features/bugs need an acceptance gate that proves the code (e.g. script:build)`,
+        `${gate} proves a curation run, not a build — features/bugs need an acceptance gate that proves the code (e.g. gate:build)`,
     );
 }
 
@@ -446,7 +453,7 @@ export function postScriptErrors(kind: IssueKind, post: readonly string[]): stri
     .filter((entry) => !/^script:[a-z0-9][a-z0-9._-]*$/i.test(entry.trim().split(/\s+/)[0] ?? ""))
     .map(
       (entry) =>
-        `${entry} is not a post script — entries must be script:<name> [argv…] (Makefile gates belong in acceptance:)`,
+        `${entry} is not a post script — entries must be script:<name> [argv…] (gates.toml gates belong in acceptance:)`,
     );
 }
 
@@ -716,7 +723,7 @@ export interface NewIssueInput {
 const SCRIPT_EXTS = [".sh", ".bash", ".py", ".js", ".mjs", ".cjs"];
 const MAKEFILE_NAMES = ["Makefile", "makefile", "GNUmakefile"];
 
-/** A Makefile target is the same gate surface as a scripts/<name> file. */
+/** A Makefile target counts as a runnable repo script (not a gate). */
 function hasMakeTarget(root: string, name: string): boolean {
   for (const file of MAKEFILE_NAMES) {
     try {
@@ -831,7 +838,7 @@ export function writeIssueAt(
   }
   let verification = input.verification ?? "direct";
   if (input.kind === "references") verification = "direct";
-  if (verification === "verified" && !hasRepoScriptIn(scriptsRoot ?? root, "test")) verification = "direct";
+  if (verification === "verified" && !hasGate(scriptsRoot ?? root, "test")) verification = "direct";
   // Features and bugs carry an acceptance gate. Explicit acceptance wins;
   // otherwise use the repository's script gates. Ideas run
   // issue-curation:verify to confirm the run produced at least one
@@ -857,11 +864,11 @@ export function writeIssueAt(
         ? ["issue-curation:verify"]
         : input.kind === "references"
           ? ["reference:verify"]
-          : hasRepoScriptIn(scriptsRoot ?? root, "build")
-            ? ["script:build"]
+          : hasGate(scriptsRoot ?? root, "build")
+            ? ["gate:build"]
             : [];
-  if (verification === "verified" && hasRepoScriptIn(scriptsRoot ?? root, "test") && !acceptance.includes("script:test")) {
-    acceptance = [...acceptance, "script:test"];
+  if (verification === "verified" && hasGate(scriptsRoot ?? root, "test") && !acceptance.includes("gate:test")) {
+    acceptance = [...acceptance, "gate:test"];
   }
   const front: Record<string, unknown> = {
     id,

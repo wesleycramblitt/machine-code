@@ -145,17 +145,17 @@ describe("gate self-run refusal", () => {
     }
   });
 
-  it("refuses Makefile gate runs with a finish redirect", async () => {
+  it("refuses gate runs with a finish redirect", async () => {
     const root = mkdtempSync(join(tmpdir(), "mc-gate-"));
     try {
       const tool = commandTool(engineerCtx(root, root));
       const out = await tool.execute(
         "t1",
-        { action: "run", name: "make:build", args: {} },
+        { action: "run", name: "gate:build", args: {} },
         new AbortController().signal,
       );
       assert.equal(out.isError, true);
-      assert.match(out.content.map((c) => c.text ?? "").join("\n"), /Makefile gates/);
+      assert.match(out.content.map((c) => c.text ?? "").join("\n"), /cannot run gates/);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

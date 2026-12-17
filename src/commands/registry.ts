@@ -9,6 +9,7 @@
 import { cpSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { runProc } from "../proc.js";
+import { gateCommand } from "../gates-config.js";
 import { COMMAND_CAP_BYTES, capText, isSecretPath, resolveWithin, toRelative } from "../tools/safety.js";
 import { issueCommands } from "./issues.js";
 import { referenceCommands } from "./reference.js";
@@ -79,23 +80,34 @@ function asGitRef(value: unknown): string | undefined {
   return value;
 }
 
-/** Raw `make <target>` gate commands. Run against the worktree root where the
- * repo Makefile lives; spawned via the typed command binary path, never a
- * shell. These are the immutable gate surface — the runner dispatches gates
- * through them, and the build/test/clean targets are declared in the Makefile
- * that ships in the repo. */
-const MAKE_COMMANDS: CommandSpec[] = ["build", "test", "clean"].map((target) => ({
-  name: `make:${target}`,
-  description: `Run the repo Makefile target \`${target}\` (acceptance gate).`,
-  binary: "make",
-  args: () => [target],
-  schema: {},
-  readonly: false,
-  timeoutMs: 300_000,
-}));
+/** Gates declared in the nested repo's gates.toml. The command text is raw
+ * shell, run with `sh -c` from the repo root. Missing/empty commands are
+ * skipped by the runner (verify.ts) before dispatch, so the handler only sees
+ * a real command. No Makefile is consulted. */
+function gateSpec(key: "build" | "test"): CommandSpec {
+  return {
+    name: `gate:${key}`,
+    description: `Run the \`${key}\` gate from .machine_code/gates.toml (shell text, from the repo root).`,
+    binary: "sh",
+    args: () => ["-c", ""],
+    schema: {},
+    readonly: false,
+    timeoutMs: 300_000,
+    handler: async (_args, ctx) => {
+      const root = ctx.repoRoot ?? ctx.root;
+      const command = gateCommand(root, key);
+      if (!command) return { text: `gate:${key}: no command configured (skipped)`, isError: false };
+      const result = await runProc("sh", ["-c", command], { cwd: ctx.root, timeoutMs: 300_000 });
+      const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
+      return { text: output || "(no output)", isError: result.code !== 0 };
+    },
+  };
+}
+
+const GATE_COMMANDS: CommandSpec[] = [gateSpec("build"), gateSpec("test")];
 
 const SPECS: CommandSpec[] = [
-  ...MAKE_COMMANDS,
+  ...GATE_COMMANDS,
   {
     name: "core:status",
     description:
@@ -564,7 +576,7 @@ export async function runCommand(
  * worktree scripts are agent-editable and must never enter a command map
  * or execute this run. Model maps include the HEAD scripts (mutating
  * roles may run them; see the dispatch gate in `src/tools/index.ts`);
- * acceptance gates are the separate Makefile `make:*` commands. */
+ * acceptance gates are the separate `gate:*` commands from gates.toml. */
 export function allCommands(
   layout: Layout,
   options: { scriptsRoot?: string } = {},

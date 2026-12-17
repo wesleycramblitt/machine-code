@@ -45,24 +45,25 @@ describe("gateErrors", () => {
   });
 
   it("allows build gates on features/bugs and curation gates on ideas", () => {
-    assert.deepEqual(gateErrors("features", ["script:build", "script:test"]), []);
+    assert.deepEqual(gateErrors("features", ["gate:build", "gate:test"]), []);
     assert.deepEqual(gateErrors("ideas", ["issue-curation:verify"]), []);
     assert.deepEqual(gateErrors("references", ["reference:verify"]), []);
   });
 
   it("rejects build gates on ideas and references", () => {
-    assert.equal(gateErrors("ideas", ["script:build"]).length, 1);
-    assert.match(gateErrors("ideas", ["script:build"])[0], /not a curation gate/);
-    assert.equal(gateErrors("references", ["script:build"]).length, 1);
-    assert.match(gateErrors("references", ["script:build"])[0], /not a reference gate/);
+    assert.equal(gateErrors("ideas", ["gate:build"]).length, 1);
+    assert.match(gateErrors("ideas", ["gate:build"])[0], /not a curation gate/);
+    assert.equal(gateErrors("references", ["gate:build"]).length, 1);
+    assert.match(gateErrors("references", ["gate:build"])[0], /not a reference gate/);
   });
 
-  it("retires research:verify by mapping it to issue-curation:verify", () => {
+  it("retires research:verify and the old script/make gate names", () => {
     assert.equal(normalizeGate("research:verify"), "issue-curation:verify");
-    assert.equal(normalizeGate("script:build"), "script:build");
+    assert.equal(normalizeGate("script:build"), "gate:build");
+    assert.equal(normalizeGate("make:test"), "gate:test");
     assert.deepEqual(normalizeAcceptance(["research:verify", "script:test"]), [
       "issue-curation:verify",
-      "script:test",
+      "gate:test",
     ]);
   });
 });
@@ -137,7 +138,7 @@ describe("writeIssue", () => {
             kind: "ideas",
             slug: "idea-with-build",
             prompt: "x".repeat(240),
-            acceptance: ["script:build"],
+            acceptance: ["gate:build"],
           }),
         /not a curation gate/,
       );
@@ -204,7 +205,7 @@ describe("writeIssue", () => {
         slug: "odd-path",
         prompt: "x".repeat(240),
         files: ["research:verify.java"],
-        acceptance: ["script:build"],
+        acceptance: ["gate:build"],
       });
       assert.deepEqual(findIssue(l, "odd-path").files, ["research:verify.java"]);
     } finally {
@@ -220,9 +221,9 @@ describe("writeIssue", () => {
         slug: "good-gate",
         prompt: "x".repeat(240),
         files: ["src/a.ts"],
-        acceptance: ["script:build"],
+        acceptance: ["gate:build"],
       });
-      assert.deepEqual(issue.acceptance, ["script:build"]);
+      assert.deepEqual(issue.acceptance, ["gate:build"]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -230,14 +231,14 @@ describe("writeIssue", () => {
 });
 
 describe("resolveGates", () => {
-  it("keeps an idea on the curation gate even when the file still says script:build", () => {
+  it("keeps an idea on the curation gate even when the file still says gate:build", () => {
     const packet = {
       id: "idea",
       kind: "ideas",
       goal: "x",
       context: [],
       constraints: [],
-      acceptance: [{ command: "script:build" }],
+      acceptance: [{ command: "gate:build" }],
     };
     assert.deepEqual(resolveGates(packet), [
       { command: "issue-curation:verify", args: {}, required: true },
@@ -251,7 +252,7 @@ describe("resolveGates", () => {
       goal: "x",
       context: [],
       constraints: [],
-      acceptance: [{ command: "script:build" }],
+      acceptance: [{ command: "gate:build" }],
     };
     assert.deepEqual(resolveGates(packet), [
       { command: "reference:verify", args: {}, required: true },
@@ -267,12 +268,12 @@ describe("resolveGates", () => {
       tags: [],
       keywords: [],
       references: [],
-      verify: ["script:build"],
-      acceptance: ["script:build"],
+      verify: ["gate:build"],
+      acceptance: ["gate:build"],
       verification: "direct",
     });
     assert.deepEqual(resolveGates(packet), [
-      { command: "make:build", args: {}, required: true },
+      { command: "gate:build", args: {}, required: true },
     ]);
   });
 });
@@ -308,7 +309,7 @@ describe("issue-curation:verify quality", () => {
         slug: "thin-feature",
         prompt: "x".repeat(240),
         files: ["src/a.ts"],
-        acceptance: ["script:build"],
+        acceptance: ["gate:build"],
       });
       writeFileSync(join(runDir, "issues-changed.json"), JSON.stringify([issue.rel]), "utf8");
       const ctx = { root, repoRoot: root, runDir };
@@ -330,7 +331,7 @@ describe("updateIssueContents", () => {
   it("refuses to move a curation gate onto an existing feature", () => {
     const { root, l } = repo();
     try {
-      writeIssue(l, { kind: "features", slug: "existing", prompt: "x".repeat(240), files: ["src/a.ts"], acceptance: ["script:build"] });
+      writeIssue(l, { kind: "features", slug: "existing", prompt: "x".repeat(240), files: ["src/a.ts"], acceptance: ["gate:build"] });
       assert.throws(
         () => updateIssueContents(l, "existing", { prompt: "y".repeat(240), acceptance: ["issue-curation:verify"] }),
         /proves a curation run, not a build/,

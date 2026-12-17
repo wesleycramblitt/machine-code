@@ -212,7 +212,7 @@ export async function runTui(): Promise<void> {
 
   /**
    * Acceptance gate commands the run's attached issue proves at close
-   * (make:build, make:test, ...), resolved exactly as the runner resolves
+   * (gate:build, gate:test, ...), resolved exactly as the runner resolves
    * them before finishing. Cached briefly like the changes summary:
    * findRunDetail runs every draw tick and findIssue re-reads every issue
    * file, so the scan must not repeat each frame.

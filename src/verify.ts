@@ -6,10 +6,9 @@
  * Commands are named, typed manifests dispatched through the command registry
  * — never shell strings.
  */
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { allCommands, runCommand, type CommandContext, type CommandSpec } from "./commands/registry.js";
 import { vcsSyncCommand } from "./commands/vcs.js";
+import { gateCommand } from "./gates-config.js";
 import type { Layout } from "./paths.js";
 import type { TaskPacket } from "./packet.js";
 
@@ -19,18 +18,16 @@ export interface GateResult {
   passed: boolean;
   output: string;
   durationMs: number;
-  /** A non-fatal note, e.g. a build gate skipped because the repo has no Makefile. */
+  /** A non-fatal note, e.g. a build gate skipped because gates.toml is empty. */
   warning?: string;
 }
 
-/** Repos without a Makefile cannot have make:* gates fail: there is nothing to
- * run, and a fresh/small repo should still be able to complete. */
-const MAKEFILE_NAMES = ["Makefile", "makefile", "GNUmakefile"];
-const MAKEFILE_GATES = new Set(["make:build", "make:test"]);
-
-function hasMakefile(root: string): boolean {
-  return MAKEFILE_NAMES.some((name) => existsSync(join(root, name)));
-}
+/** A gate absent from gates.toml has nothing to run: a fresh/small repo should
+ * still complete. Keys map the gate command name to its gates.toml key. */
+const GATE_KEYS: Record<string, "build" | "test"> = {
+  "gate:build": "build",
+  "gate:test": "test",
+};
 
 export interface GateResolution {
   gates: GateSpec[];
@@ -80,9 +77,10 @@ export function withSyncGate(gates: readonly GateSpec[], baseBranch?: string): G
  * Only the issue's explicit acceptance list is used. No implicit gates.
  * If the issue has no acceptance, the change completes directly.
  *
- * The old `script:build` / `script:test` gate names, still declared by every
- * feature issue, are normalized to the immutable Makefile targets. This keeps
- * stored issues working while the runner always runs `make build` / `make test`.
+ * Older gate names — `script:build`/`script:test` and `make:build`/`make:test`
+ * — are normalized to `gate:build`/`gate:test`, which read their shell text
+ * from `.machine_code/gates.toml`. Stored issues keep working, but the command
+ * text now comes from the nested repo, never a Makefile.
  */
 export function resolveGates(
   packet: TaskPacket,
@@ -98,8 +96,8 @@ export function resolveGates(
     return [{ command: "reference:verify", args: {}, required: true }];
   }
   const normalize = (command: string): string => {
-    if (command === "script:build") return "make:build";
-    if (command === "script:test") return "make:test";
+    if (command === "script:build" || command === "make:build") return "gate:build";
+    if (command === "script:test" || command === "make:test") return "gate:test";
     return command;
   };
   return packet.acceptance.map((a) => ({
@@ -167,11 +165,12 @@ export async function runGates(
   const results: GateResult[] = [];
   for (const gate of gates) {
     const start = Date.now();
-    // A build/test gate in a repo with no Makefile succeeds with a warning:
+    // A build/test gate with no command in gates.toml succeeds with a warning:
     // there is no gate surface to run, and failing would block every small or
-    // new repo that has not added one yet. make:clean is not skipped.
-    if (MAKEFILE_GATES.has(gate.command) && !hasMakefile(ctx.root)) {
-      const warning = `${gate.command}: skipped, no Makefile`;
+    // new repo that has not configured one yet.
+    const gateKey = GATE_KEYS[gate.command];
+    if (gateKey && !gateCommand(ctx.repoRoot ?? ctx.root, gateKey)) {
+      const warning = `${gate.command}: skipped, no ${gateKey} command in gates.toml`;
       results.push({
         command: gate.command,
         args: gate.args,
