@@ -7,7 +7,7 @@
  */
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { findIssue } from "../../plan/issues.js";
+import { findIssue, issueActionable } from "../../plan/issues.js";
 import { layout } from "../../paths.js";
 import { isApprovable } from "../../tasks/issue.js";
 import { issueDeleteTarget } from "./delete-keys.js";
@@ -27,12 +27,17 @@ export function handleIssueKeys(s: TuiState, ctx: KeyServices, data: string): bo
   const startForIssue = (): void => {
     if (!slug) return;
     const issue = findIssue(l, slug);
-    if (issue?.status === "done" || issue?.status === "needs-human-review") {
-      ctx.notify(`${slug} is ${issue.status}; approve it with a`);
+    const agent = issue?.kind === "ideas" ? "architect" : issue?.kind === "references" ? "reference" : "engineer";
+    // A finished or human-gated issue cannot be a run's work item. Open the
+    // composer with it as reference context instead: new work built on top of
+    // it, without re-running or re-merging it.
+    if (issue && !issueActionable(issue)) {
+      const hint = issue.status === "done" ? "; approve it with a" : "";
+      ctx.notify(`${slug} is ${issue.status} — referenced as context${hint}`);
+      ctx.startNewRun(undefined, l.repoRoot, { agent, references: [slug] });
       return;
     }
-    const agent = issue?.kind === "ideas" ? "architect" : issue?.kind === "references" ? "reference" : "engineer";
-    ctx.startNewRun(undefined, l.repoRoot, { agent, item: slug });
+    ctx.startNewRun(undefined, l.repoRoot, { agent, ...(issue ? { item: slug } : {}) });
   };
   if (data === "\x1b" || data === "q") { s.screen = "list"; ctx.draw(); return true; }
   if (data === "\x1b[A" || data === "k") { s.issueScroll = Math.max(0, s.issueScroll - 1); ctx.draw(); return true; }

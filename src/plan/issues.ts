@@ -69,6 +69,15 @@ export const ENGINEER_WORK_STATUSES: readonly EngineerStatus[] = [
   "failed-gates",
   "failed-human-review",
 ];
+
+/** Whether a run may take this issue as its work item. Everything else —
+ * done, researched, needs-human-review, a blocked issue — is context only:
+ * linking it as the main issue would re-run or re-merge finished work. */
+export function issueActionable(issue: Pick<Issue, "kind" | "status">): boolean {
+  if (issue.kind === "ideas") return issue.status === "needs-research";
+  if (issue.kind === "references") return issue.status === "todo";
+  return (ENGINEER_WORK_STATUSES as readonly string[]).includes(issue.status);
+}
 /** Display-only status for a todo item with a live run. */
 export type DisplayStatus = IssueStatus | "in-progress";
 

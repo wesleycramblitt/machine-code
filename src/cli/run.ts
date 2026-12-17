@@ -213,6 +213,12 @@ export async function cmdRun(argv: string[]): Promise<number> {
     if (issueAgent === "question" || issueAgent === "sudo") {
       fail(`${issueAgent} runs are untracked and cannot attach an issue; start it without --item`);
     }
+    // Architect: research runs start on an un-researched idea. A researched
+    // idea is finished work; building on it means referencing it, not
+    // re-running it as the objective.
+    if (issueAgent === "architect" && issue.status !== "needs-research") {
+      fail(`issue ${itemSlug} is ${issue.status}; architect researches an idea that still needs it`);
+    }
     // Reference: work from todo only — bundles either build or they don't.
     if (issueAgent === "reference" && issue.status !== "todo") {
       fail(`issue ${itemSlug} is ${issue.status}; reference works from todo`);

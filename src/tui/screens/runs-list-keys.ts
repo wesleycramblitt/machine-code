@@ -9,7 +9,7 @@
 import { layout } from "../../paths.js";
 import { listAllRuns } from "../../state/runs.js";
 import { buildRunIndex, repoOf, RUN_GROUPS, type RunRow } from "../runs.js";
-import { listIssues, type Issue } from "../../plan/issues.js";
+import { ENGINEER_WORK_STATUSES, listIssues, type Issue } from "../../plan/issues.js";
 import { issueDeleteTarget } from "./delete-keys.js";
 import { runItemId } from "../../plan/lifecycle.js";
 import type { TuiState } from "../state.js";
@@ -90,9 +90,14 @@ export function handleRunsListKeys(s: TuiState, ctx: KeyServices, data: string):
     const row = index.selectable[s.runsSel];
     if (row?.kind === "issue") {
       const agent = row.itemKind === "ideas" ? "architect" : row.itemKind === "references" ? "reference" : "engineer";
-      if (row.effective === "done") {
-        // A done issue cannot be a run's main item; open the new run page
-        // with it pre-selected as a reference issue instead.
+      // Finished or human-gated work is context, not a work item: done,
+      // researched, needs-human-review and blocked issues open the composer
+      // with the issue referenced instead of attached.
+      const actionable =
+        row.itemKind === "ideas" ? row.effective === "needs-research"
+        : row.itemKind === "references" ? row.effective === "todo"
+        : (ENGINEER_WORK_STATUSES as readonly string[]).includes(row.effective);
+      if (!actionable) {
         ctx.startNewRun(undefined, repoForRow(row), { agent, references: [row.slug] });
         ctx.draw();
         return true;

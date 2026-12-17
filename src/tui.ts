@@ -15,7 +15,7 @@ import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { layout, type Layout } from "./paths.js";
 import { defaultAcceptance } from "./tui/screens/issue-composer/keys.js";
-import { findIssue, listIssues, updateIssueContents, writeIssue, type Issue } from "./plan/issues.js";
+import { findIssue, issueActionable, listIssues, updateIssueContents, writeIssue, type Issue } from "./plan/issues.js";
 import { effectiveStatus } from "./plan/lifecycle.js";
 import { orchestratorCounters } from "./orchestration/scheduler.js";
 import { readOrchestratorState, type OrchestratorSettings } from "./orchestration/store.js";
@@ -347,7 +347,12 @@ export async function runTui(): Promise<void> {
     s.newRunRepo = repoRoot;
     const slug = itemSlug ?? seed?.item;
     const issue = slug ? findIssue(layout(repoRoot), slug) : undefined;
-    const attached = issue ? slug : undefined;
+    // Only an actionable issue may be the run's work item. A done/researched
+    // issue (or one waiting on a human) is context: attaching it would re-run
+    // or re-merge work that already landed. Every caller — issue page, runs
+    // list, a run row — funnels through here, so the rule lives here.
+    const actionableIssue = issue && issueActionable(issue);
+    const attached = actionableIssue ? slug : undefined;
     // An issue is the work item and always decides the agent (ideas→architect,
     // references→reference, features/bugs→engineer). A seed agent must never
     // override that: a question/sudo seed on a bug was how a feature run got
@@ -366,7 +371,9 @@ export async function runTui(): Promise<void> {
       ...(attached ? { item: attached } : {}),
     };
     if (seed?.prompt) s.newrun.prompt = seed.prompt;
-    else if (issue) s.newrun.prompt = issue.prompt || issue.slug || "";
+    // Only work being started pre-fills its objective. A referenced finished
+    // issue must not silently copy its old prompt into a new run.
+    else if (actionableIssue) s.newrun.prompt = issue!.prompt || issue!.slug || "";
     resetNewRunUi();
     // The issue file is the objective and is always explicit context.
     if (issue) s.newRunContextIncluded.add(`issue:${issue.rel}`);
@@ -383,6 +390,11 @@ export async function runTui(): Promise<void> {
     }
     for (const citation of cited) s.newRunContextIncluded.add(`reference:${citation}`);
     if (cited.size > 0 && !s.newRunSkillModes.has("reference")) s.newRunSkillModes.set("reference", "include");
+    // A non-actionable issue seeded as the item becomes context instead.
+    if (issue && !actionableIssue) {
+      s.newRunContextIncluded.add(`issue:${issue.rel}`);
+      notify(`${issue.slug} is ${issue.status} — added as reference context`);
+    }
     // Pre-selected reference issues (e.g. a done issue as context to rework).
     for (const refSlug of seed?.references ?? []) {
       const ref = refSlug ? findIssue(layout(repoRoot), refSlug) : undefined;
