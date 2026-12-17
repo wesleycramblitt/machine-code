@@ -30,9 +30,10 @@
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync } from "node:fs";
 import { randomBytes, createHash } from "node:crypto";
-import { join, resolve, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { parse } from "smol-toml";
 import { hasGate } from "../gates-config.js";
+import { scheduleCommit } from "../meta-repo.js";
 import type { Layout } from "../paths.js";
 import { slugify } from "./slug.js";
 
@@ -816,10 +817,20 @@ export function writeIssue(
 
 /** Shared issue-write body for local and remote roots. `scriptsRoot` selects
  * whose repository scripts resolve default acceptance gates. */
+/** Repo-relative path of an issue file inside `.machine_code/`. */
+function issueRelPath(root: string, abs: string): string {
+  return relative(join(root, ".machine_code"), abs).split("\\").join("/");
+}
+
+/** Commit one issue file into the nested repo (fire-and-forget). */
+function commitIssuePath(root: string, abs: string, message: string): void {
+  scheduleCommit(root, [issueRelPath(root, abs)], message);
+}
+
 export function writeIssueAt(
   root: string,
   input: NewIssueInput,
-  { scriptsRoot }: { scriptsRoot?: string } = {},
+  { scriptsRoot, commit = true }: { scriptsRoot?: string; commit?: boolean } = {},
 ): Issue {
   const status = input.status ?? (input.kind === "ideas" ? "needs-research" : "todo");
   if (!legalStatus(input.kind, status)) {
@@ -898,6 +909,7 @@ export function writeIssueAt(
   writeFileSync(abs, serializeIssueFile(front, body || slug), "utf8");
   const issue = readIssueUnder(root, input.kind, status, slug);
   if (!issue) throw new Error(`failed to write issue ${slug}`);
+  if (commit) commitIssuePath(root, issue.path, `Create ${input.kind.slice(0, -1)} ${slug}`);
   return issue;
 }
 
@@ -911,7 +923,8 @@ export function writeIssueAt(
  */
 export function writeRemoteIssue(mountRoot: string, input: NewIssueInput): Issue {
   const status = input.status ?? (input.kind === "ideas" ? "needs-research" : "todo");
-  return writeIssueAt(mountRoot, input, { scriptsRoot: mountRoot });
+  // A mount's issues belong to that repo, never to this project's nested repo.
+  return writeIssueAt(mountRoot, input, { scriptsRoot: mountRoot, commit: false });
 }
 
 /** Update just the review gate, preserving the header and body. Legacy `---`
@@ -930,6 +943,7 @@ export function updateIssueReview(layout: Layout, slug: string, review: ReviewMo
   delete front.prompt;
   front.review = review;
   writeFileSync(issue.path, serializeIssueFile(front, nextBody), "utf8");
+  commitIssuePath(layout.repoRoot, issue.path, `Review ${slug} → ${review}`);
   return readIssue(layout, issue.kind, issue.status, slug);
 }
 
@@ -952,7 +966,7 @@ export function updateRemoteIssueContents(
   slug: string,
   patch: ContentsPatch,
 ): Issue | null {
-  return updateIssueContentsUnder(mountRoot, slug, patch);
+  return updateIssueContentsUnder(mountRoot, slug, patch, false);
 }
 
 /** Editable header/body fields an issue update may rewrite. */
@@ -971,7 +985,12 @@ interface ContentsPatch {
 
 /** Contents-update body resolved against an arbitrary root's `.machine_code/
  * issues` tree — the local repo root or a mounted repo's root. */
-function updateIssueContentsUnder(root: string, slug: string, patch: ContentsPatch): Issue | null {
+function updateIssueContentsUnder(
+  root: string,
+  slug: string,
+  patch: ContentsPatch,
+  commit = true,
+): Issue | null {
   const issue = findIssueUnder(root, slug);
   if (!issue) return null;
   const text = readFileSync(issue.path, "utf8");
@@ -1032,6 +1051,7 @@ function updateIssueContentsUnder(root: string, slug: string, patch: ContentsPat
   if (patch.review !== undefined) front.review = patch.review;
   const body = patch.prompt.trim() || issue.body;
   writeFileSync(issue.path, serializeIssueFile(front, body), "utf8");
+  if (commit) commitIssuePath(root, issue.path, `Update ${slug}`);
   return readIssueUnder(root, issue.kind, issue.status, slug);
 }
 
@@ -1052,12 +1072,17 @@ export function updateRemoteIssueMeta(
   slug: string,
   patch: { commit?: string; branch?: string },
 ): Issue | null {
-  return updateIssueMetaUnder(mountRoot, slug, patch);
+  return updateIssueMetaUnder(mountRoot, slug, patch, false);
 }
 
 /** Metadata-update body resolved against an arbitrary root's `.machine_code/
  * issues` tree — the local repo root or a mounted repo's root. */
-function updateIssueMetaUnder(root: string, slug: string, patch: { commit?: string; branch?: string }): Issue | null {
+function updateIssueMetaUnder(
+  root: string,
+  slug: string,
+  patch: { commit?: string; branch?: string },
+  commit = true,
+): Issue | null {
   const issue = findIssueUnder(root, slug);
   if (!issue) return null;
   const text = readFileSync(issue.path, "utf8");
@@ -1065,6 +1090,7 @@ function updateIssueMetaUnder(root: string, slug: string, patch: { commit?: stri
   if (patch.commit !== undefined) front.commit = patch.commit;
   if (patch.branch !== undefined) front.branch = patch.branch;
   writeFileSync(issue.path, serializeIssueFile(front, body), "utf8");
+  if (commit) commitIssuePath(root, issue.path, `Record ${patch.commit ?? slug}`);
   return readIssueUnder(root, issue.kind, issue.status, slug);
 }
 
@@ -1077,12 +1103,12 @@ export function moveIssue(layout: Layout, slug: string, to: IssueStatus): Issue 
  * The command layer calls this for a remote-mount issue:update and MUST NOT
  * record a local curation change. */
 export function moveRemoteIssue(mountRoot: string, slug: string, to: IssueStatus): Issue | null {
-  return moveIssueUnder(mountRoot, slug, to);
+  return moveIssueUnder(mountRoot, slug, to, false);
 }
 
 /** Move an issue's file between status dirs inside an arbitrary root's
  * `.machine_code/issues` tree — the local repo root or a mounted repo's root. */
-function moveIssueUnder(root: string, slug: string, to: IssueStatus): Issue | null {
+function moveIssueUnder(root: string, slug: string, to: IssueStatus, commit = true): Issue | null {
   const issue = findIssueUnder(root, slug);
   if (!issue || issue.status === to) return issue;
   if (!legalStatus(issue.kind, to)) {
@@ -1092,7 +1118,11 @@ function moveIssueUnder(root: string, slug: string, to: IssueStatus): Issue | nu
   mkdirSync(dir, { recursive: true });
   const dest = join(dir, `${slug}.md`);
   writeFileSync(dest, readFileSync(issue.path, "utf8"), "utf8");
+  const from = issue.path;
   rmSync(issue.path, { force: true });
+  if (commit) {
+    scheduleCommit(root, [issueRelPath(root, from), issueRelPath(root, dest)], `Move ${slug} → ${to}`);
+  }
   return readIssueUnder(root, issue.kind, to, slug);
 }
 

@@ -234,7 +234,12 @@ async function initLocal(layout: Layout, remote: string): Promise<boolean> {
  */
 export async function ensureMetaRepo(layout: Layout, forceOffline = false): Promise<MetaRepoInfo> {
   const current = metaRepoInfo(layout);
-  if (current.initialized && current.state === "synced") return current;
+  if (current.initialized && current.state === "synced") {
+    // Event-driven sync while we are here: startup and any command that
+    // bootstraps may pick up issues/config another machine pushed.
+    if (!forceOffline) await metaRepoPull(layout);
+    return current;
+  }
 
   const name = parentRepoName(layout.repoRoot);
   if (!name) {
@@ -329,6 +334,28 @@ async function initialCommit(layout: Layout): Promise<boolean> {
   const candidates = [".gitignore", "gates.toml", "mounts.toml", "allowed_scripts.toml", "policy.toml"];
   const paths = candidates.filter((name) => existsSync(join(layout.repoDir, name)));
   return surgicalCommit(layout, paths, "initialize nested machine_code repo");
+}
+
+/** Serializes scheduled commits: two issue writes in the same tick must not
+ * race on the index. */
+let commitQueue: Promise<void> = Promise.resolve();
+
+/**
+ * Fire-and-forget commit of named nested-repo paths (issue and config
+ * changes). Serialized, best-effort, and never throws: a failed push leaves a
+ * local commit, and the next change rides along with it. Callers stay
+ * synchronous — a TUI keystroke must not wait on the network.
+ */
+export function scheduleCommit(repoRoot: string, paths: string[], message: string): void {
+  if (paths.length === 0) return;
+  const dir = join(repoRoot, ".machine_code");
+  if (!existsSync(join(dir, ".git"))) return;
+  commitQueue = commitQueue
+    .then(async () => {
+      const layout = { repoDir: dir } as Layout;
+      await surgicalCommit(layout, paths, message);
+    })
+    .catch(() => undefined);
 }
 
 /** Event-driven pull of the nested repo (startup, sync, before a push). */

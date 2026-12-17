@@ -48,6 +48,7 @@ import {
   type IssueStatus,
 } from "../plan/issues.js";
 import { slugify } from "../plan/slug.js";
+import { scheduleCommit } from "../meta-repo.js";
 import type { CommandSpec } from "./registry.js";
 
 const ISSUE_DIRS = [
@@ -644,6 +645,8 @@ export function issueCommands(root: string): CommandSpec[] {
           return { text: `refusing to delete the run's own issue (${issue.rel})`, isError: true };
         }
         rmSync(issue.path, { force: true });
+        // Deleting is an issue change like any other: stage only this path.
+        scheduleCommit(l.repoRoot, [issue.rel.replace(/^\.machine_code\//, "")], `Delete ${issue.slug}`);
         recordChangedIssue(ctx, issue.rel);
         return { text: `deleted ${issue.rel}`, isError: false };
       },
