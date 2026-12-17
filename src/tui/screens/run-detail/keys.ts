@@ -90,7 +90,7 @@ export function handleRunKeys(s: TuiState, ctx: KeyServices, data: string): bool
     s.timelineVerbose = !s.timelineHumanReadable;
     s.timelineFollow = true;
     s.eventSel = -1;
-    ctx.notify(s.timelineHumanReadable ? "human readable ON" : "human readable OFF");
+    ctx.notify(s.timelineHumanReadable ? "raw events OFF" : "raw events ON");
     ctx.draw();
     return true;
   }

@@ -1,13 +1,55 @@
-# Run detail timeline readability
+# Run detail: overview and timeline
 
-The run detail timeline shows one block per model call or tool call in order.
+The run detail page has two reading surfaces, both built from the same event log.
 
-Human-readable mode is ON by default. Press `v` in the timeline to toggle raw records OFF/ON. The state lives in `timelineHumanReadable` (see `src/tui/screens/run-detail/types.ts:53`).
+## Overview (dashboard)
 
-Collapsed blocks show the tail, not the head. Model blocks show the last ~15 lines of final output (or thinking). Tool blocks show the last ~12 lines of the result. This keeps finished output visible while it scrolls up.
+`src/tui/screens/run-detail/run-detail.ts`, section `overview`.
 
-Expanded blocks show full detail with sub-sections. Model inputs expand per context section. Tool calls with many files expand per file. Press `space` on a block to expand it, `space` on a sub-section to open only that part.
+- Request, then the closing summary rendered as Markdown (headings, bullets,
+  inline code) instead of a raw text dump.
+- Changes: one row per changed file with `+N/−N`, falling back to paths the
+  tools touched when no worktree diff exists.
+- Verification: the gate event's per-command pass/fail (and duration), or the
+  issue's pending acceptance gates when none has run yet.
+- Highlights: meaningful beats only (model narration, edits/writes, commands,
+  gates, failures/retries), newest last. Internal bookkeeping is not shown.
+- Long content never cuts off silently: the section scrolls with `j/k` and
+  shows `… lines X–Y of Z` when more remains.
 
-Tool headers use human summaries, not JSON. See `describeToolArgs` and `describeToolBody` in `src/tui/timeline.ts`. Edit blocks show per-file diffs.
+## Timeline (narrative)
 
-Live output stays in place. Streaming thinking and output render inside the open call block until `model_call_end` arrives. The block then collapses to the tail view.
+Human mode is ON by default. Press `v` to switch to the raw per-event stream
+(the old debug view, every event included).
+
+Grouping (`groupTimelineCalls`):
+
+- A model call is its select/request plus the matching `model_call_end`.
+- A tool call is its start plus the completion sharing its `toolCallId`.
+- Commit/push/merge/main-build lifecycle events collapse into one
+  expandable **Landed** block; the initial setup push is not a milestone.
+
+Model turns render as one quiet header (`◉ Model N`, the model name only when
+it is selected or changes, duration) followed by:
+
+- **Thinking** (when recorded): one summary line when collapsed, full wrapped
+  text when expanded or while streaming.
+- The full assistant text, wrapped as prose. It is not cut to an excerpt and
+  does not collapse mid-sentence when the call ends.
+
+Tool calls render as one sentence line (`⚡ inspected src/env.ts ok 11ms`,
+`✎ edited src/foo.ts +36−3 ok 2ms`):
+
+- Edits show their `-`/`+` diff inline (capped, with a note when capped);
+  writes show the added content.
+- Commands show the tail of their output; other tools keep their useful
+  summary lines only.
+- `space` expands the block: full request body, per-file sub-sections for
+  batch edits (`space` again toggles one file), and the full shaped result.
+
+Expansion state lives in `expanded` as `<run id>:<first event index>`; prompt
+sections and tool files use `<run id>:<first event index>:<n>`.
+
+Prompt internals (request preview, per-section prompt files, model candidates)
+are available by expanding a model turn; full prompt text loads lazily from
+`prompts/call-NNN.txt`.

@@ -10,7 +10,8 @@ export interface TimelineEventLike {
   [key: string]: unknown;
 }
 
-/** Routine internals that do not help a human follow the run. */
+/** Routine internals that do not help a human follow the run. Raw mode
+ * (`v`) still shows them; the default timeline keeps the story. */
 const NOISE_TYPES = new Set([
   "model_delta",
   "context_ingested",
@@ -23,9 +24,22 @@ const NOISE_TYPES = new Set([
   "map_semantic",
   "state_note",
   "state_focus",
+  "state_plan",
   "process_started",
   "process_exited",
   "run_state",
+  "run_start",
+  "run_started",
+  "item_linked",
+  "start_requested",
+  "suggestions",
+  "agent_config",
+  "context_assembled",
+  "record_nudge",
+  "closing_summary",
+  "finish",
+  "worktree_created",
+  "branch_created",
 ]);
 
 export function isTimelineEvent(event: TimelineEventLike | undefined, verbose = false): boolean {
@@ -168,7 +182,7 @@ export default function describeToolSentence(
   args: Record<string, unknown> | null | undefined,
   opts?: ToolSentenceOpts,
 ): string {
-  const verb = (action: string): string => (opts?.isError ? `failed to ${action}` : action);
+  const verb = (action: string, base: string): string => (opts?.isError ? `failed to ${base}` : action);
   const paths = argPaths(args);
   const pathList = (): string =>
     paths.length === 0 ? "?" : paths.length === 1 ? paths[0]! : `${paths.length} files: ${paths.join(", ")}`;
@@ -176,44 +190,57 @@ export default function describeToolSentence(
   let sentence: string;
   switch (tool) {
     case "read":
-      sentence = verb(`read ${describeToolArgs("read", args) || "?"}`);
+      sentence = verb(`read ${describeToolArgs("read", args) || "?"}`, "read");
       break;
     case "write":
-      sentence = verb(`wrote ${pathList()}`);
+      sentence = verb(`wrote ${pathList()}`, "write");
       break;
     case "edit":
-      sentence = verb(`edited ${pathList()}`);
+      sentence = verb(`edited ${pathList()}`, "edit");
       break;
     case "command":
-      sentence = verb(`ran ${argValue(args, "name") || argValue(args, "action") || "command"}`);
+      sentence = verb(`ran ${argValue(args, "name") || argValue(args, "action") || "command"}`, "run");
       break;
     case "inspect":
-      sentence = verb(`inspected ${argValue(args, "query") || argValue(args, "path") || "…"}`);
+      sentence = verb(`inspected ${argValue(args, "query") || argValue(args, "path") || "…"}`, "inspect");
+      break;
+    case "glob":
+      sentence = verb(`listed ${argValue(args, "pattern") || argValue(args, "path") || "…"}`, "list");
+      break;
+    case "grep":
+      sentence = verb(`searched for ${argValue(args, "pattern") || "…"}`, "search for");
       break;
     case "search":
-      sentence = verb(`searched for ${argValue(args, "pattern") || "…"}`);
+      sentence = verb(`searched for ${argValue(args, "pattern") || "…"}`, "search for");
       break;
     case "map":
-      sentence = verb(`mapped ${argValue(args, "action") || "overview"}`);
+      sentence = verb(`mapped ${argValue(args, "action") || "overview"}`, "map");
       break;
     case "context":
-      sentence = verb(`context ${argValue(args, "action")}`.trim());
+      sentence = verb(`context ${argValue(args, "action")}`.trim(), "update context");
       break;
     case "skill":
-      sentence = argValue(args, "action") === "list" ? verb("listed skills") : verb(`showed skill ${argValue(args, "name") || "…"}`);
+      sentence = argValue(args, "action") === "list"
+        ? verb("listed skills", "list skills")
+        : verb(`showed skill ${argValue(args, "name") || "…"}`, `show skill ${argValue(args, "name") || "…"}`);
       break;
     case "artifact":
-      sentence = verb(`artifact ${argValue(args, "action")}`.trim());
+      sentence = verb(`artifact ${argValue(args, "action")}`.trim(), "read artifact");
       break;
     case "ask":
-      sentence = verb(`asked: ${argValue(args, "question") || "…"}`);
+      sentence = verb(`asked: ${argValue(args, "question") || "…"}`, "ask");
       break;
     case "pr":
-      sentence = verb(`pr ${argValue(args, "action")}`.trim());
+      sentence = verb(`pr ${argValue(args, "action")}`.trim(), "access pr");
       break;
+    case "finish": {
+      const outcome = argValue(args, "outcome");
+      sentence = verb(outcome ? `finished (${outcome})` : "finished", "finish");
+      break;
+    }
     default: {
       const detail = describeToolArgs("", args) || "…";
-      sentence = opts?.isError ? `failed to ${tool} called with ${detail}` : `${tool} called with ${detail}`;
+      sentence = opts?.isError ? `failed to run ${tool} with ${detail}` : `${tool} called with ${detail}`;
       break;
     }
   }
@@ -224,7 +251,26 @@ export default function describeToolSentence(
 /** First non-empty line of a tool result, as a short failure reason. */
 export function toolResultReason(event: TimelineEventLike): string | undefined {
   const result = (event as { result?: unknown }).result ?? (event as { error?: unknown }).error;
-  const raw = typeof result === "string" ? result : result !== null && typeof result === "object" ? JSON.stringify(result) : "";
+  let raw = "";
+  if (typeof result === "string") raw = result;
+  else if (Array.isArray(result)) {
+    raw = result
+      .map((block) => (block && typeof block === "object" && typeof (block as { text?: unknown }).text === "string" ? (block as { text: string }).text : ""))
+      .filter(Boolean)
+      .join("\n");
+  } else if (result && typeof result === "object") {
+    const content = (result as { content?: unknown }).content;
+    if (Array.isArray(content)) {
+      raw = content
+        .map((block) => (block && typeof block === "object" && typeof (block as { text?: unknown }).text === "string" ? (block as { text: string }).text : ""))
+        .filter(Boolean)
+        .join("\n");
+    } else if (typeof (result as { text?: unknown }).text === "string") {
+      raw = (result as { text: string }).text;
+    } else {
+      raw = JSON.stringify(result);
+    }
+  }
   const plain = raw.replace(/\u001b\[[0-9;]*m/g, "").trim();
   const line = plain.split("\n").map((l) => l.trim()).find((l) => l.length > 0);
   return line ? line.slice(0, 90) : undefined;
@@ -414,15 +460,16 @@ export function describeTimelineEvent(event: TimelineEventLike): string {
         .map((gate) => (typeof gate.warning === "string" ? gate.warning : ""))
         .filter(Boolean);
       const failed = results.filter((gate) => gate.passed !== true);
+      const names = results.map((gate) => text(gate.command)).filter(Boolean);
       if (event.passed) {
-        return warnings.length > 0
-          ? `all acceptance gates passed — ${warnings.join("; ")}`
-          : "all acceptance gates passed";
+        const passed = names.length > 0 ? `: ${names.join(", ")}` : "";
+        const warn = warnings.length > 0 ? ` — ${warnings.join("; ")}` : "";
+        return `gates passed${passed}${warn}`;
       }
-      const first = failed.map((gate) => text(gate.command)).find((name) => name) ?? "an unknown command";
-      return failed.length > 1
-        ? `${failed.length} acceptance gates failed, starting with ${first}`
-        : `the acceptance gate ${first} failed`;
+      const failedNames = failed.map((gate) => text(gate.command)).filter(Boolean);
+      return failedNames.length > 0
+        ? `gates failed: ${failedNames.join(", ")}`
+        : "gates failed";
     }
     case "commit_created":
       return `the commit ${text(event.sha).slice(0, 8)} was created`;
@@ -461,7 +508,7 @@ export function describeTimelineEvent(event: TimelineEventLike): string {
     case "control":
       return `the run received the ${text(event.action)} control action`;
     case "run_end":
-      return `the run ended with status ${text(event.status)}`;
+      return `run ended · ${text(event.status)}`;
     case "run_summary":
       return `the person-written summary for this run${event.stopReason ? `, recorded as ${text(event.stopReason)}` : ""} is below`;
     case "turn_cap":

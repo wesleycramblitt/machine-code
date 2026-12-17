@@ -57,9 +57,10 @@ function fullPromptLines(runDir: string, inputFile: string, cols: number): strin
   return out;
 }
 
-/** One timeline call block: a model call or tool call grouped with its parts. */
+/** One timeline call block: a model call, tool call, or grouped landing
+ * sequence (commit/push/merge/main-build) rendered as one human unit. */
 interface TimelineGroup {
-  kind: "model" | "tool" | "plain";
+  kind: "model" | "tool" | "landed" | "plain";
   /** First event index — also the block id used for expansion state. */
   first: number;
   /** Member event indices in event order; the block renders as one unit. */
@@ -75,6 +76,110 @@ const toolCallIdOf = (event: TimelineEventLike): string => {
   const id = (event as { toolCallId?: unknown }).toolCallId;
   return typeof id === "string" ? id : typeof id === "number" ? String(id) : "";
 };
+
+/** Landing/merge lifecycle events collapse into one expandable milestone. */
+const LANDED_TYPES = new Set([
+  "commit_created",
+  "branch_pushed",
+  "merge_started",
+  "merge_lock_wait",
+  "merge_locked",
+  "merge_step",
+  "main_build_started",
+  "main_build_finished",
+  "merge_completed",
+  "merge_failed",
+  "branch_merged",
+]);
+
+const fmtDuration = (ms: number): string =>
+  ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`;
+
+function eventType(event: TimelineEventLike | undefined): string {
+  return String(event?.type ?? "");
+}
+
+/** Human-friendly Markdown for summaries: headings, bullets, inline code. */
+function markdownLines(text: string, width: number, indent = 2, tone = W): string[] {
+  const out: string[] = [];
+  const prefix = " ".repeat(indent);
+  const style = (line: string): string => {
+    const clean = line.replace(/\*\*([^*]+)\*\*/g, "$1");
+    const parts = clean.split(/(`[^`]+`)/g);
+    return parts
+      .map((part) =>
+        part.startsWith("`") && part.endsWith("`") && part.length >= 2
+          ? `${tone}${C}${part.slice(1, -1)}${R}`
+          : `${tone}${part}${R}`,
+      )
+      .join("");
+  };
+  for (const raw of text.replace(/\r\n/g, "\n").split("\n")) {
+    const line = raw.replace(/\s+$/, "");
+    if (line.trim() === "") {
+      if (out.length > 0 && out[out.length - 1] !== "") out.push("");
+      continue;
+    }
+    const heading = /^(#{1,6})\s+(.*)$/.exec(line.trim());
+    if (heading) {
+      if (out.length > 0 && out[out.length - 1] !== "") out.push("");
+      for (const wrapped of wrapText(heading[2]!, Math.max(10, width - prefix.length))) {
+        out.push(`${prefix}${B}${WHITE}${wrapped}${R}`);
+      }
+      continue;
+    }
+    const bullet = /^(\s*)[-*]\s+(.*)$/.exec(line);
+    if (bullet) {
+      const lead = `${prefix}${" ".repeat(Math.max(0, bullet[1]!.length))}${G}•${R} `;
+      const continuation = `${prefix}${" ".repeat(Math.max(0, bullet[1]!.length) + 2)}`;
+      const wrapped = wrapText(bullet[2]!, Math.max(10, width - prefix.length - bullet[1]!.length - 2));
+      for (let i = 0; i < wrapped.length; i += 1) {
+        out.push(`${i === 0 ? lead : continuation}${style(wrapped[i]!)}`);
+      }
+      continue;
+    }
+    for (const wrapped of wrapText(line, Math.max(10, width - prefix.length))) {
+      out.push(`${prefix}${style(wrapped)}`);
+    }
+  }
+  while (out.length > 0 && out[out.length - 1] === "") out.pop();
+  return out;
+}
+
+/** Scrollable body with an explicit position line, so long summaries never
+ * look silently cut off. */
+function scrolledBody(
+  lines: string[],
+  scroll: number,
+  height: number,
+): { lines: string[]; scroll: number } {
+  if (lines.length <= height) return { lines: clipLines(lines, height), scroll: 0 };
+  const viewport = Math.max(1, height - 1);
+  const w = scrollLines(lines, scroll, viewport);
+  const start = w.scroll + 1;
+  const end = Math.min(lines.length, w.scroll + viewport);
+  const indicator = ` ${D}… lines ${start}–${end} of ${lines.length} · j/k scroll${R}`;
+  return { lines: clipLines([...w.lines, indicator], height), scroll: w.scroll };
+}
+
+/** Model label(s) used in this run, in encounter order. */
+function runModelLabel(ev: readonly TimelineEventLike[]): string {
+  const seen: string[] = [];
+  for (const event of ev) {
+    if (eventType(event) === "model_call_end") {
+      const provider = String(event.provider ?? "");
+      const model = String(event.model ?? "");
+      const label = provider || model ? `${provider}${provider && model ? "/" : ""}${model}` : "";
+      if (label && !seen.includes(label)) seen.push(label);
+      continue;
+    }
+    if (eventType(event) === "model_select" && typeof event.key === "string" && event.key) {
+      if (!seen.includes(event.key)) seen.push(event.key);
+    }
+  }
+  if (seen.length === 0) return "";
+  return seen.length === 1 ? seen[0]! : `${seen[0]} → ${seen[seen.length - 1]}`;
+}
 
 /**
  * Animated dots for live markers ("streaming…", "running…", "live"): the
@@ -99,8 +204,11 @@ function groupTimelineCalls(ev: TimelineEventLike[], verbose: boolean): Timeline
   let ordinal = 0;
   /** Open model blocks keyed `${attempt}:${call}`, closed by their call end. */
   const openModels = new Map<string, number>();
+  /** Upfront attempt selection (call 0), folded into the first real call. */
+  const attemptSelects = new Map<number, number>();
   /** Unmatched tool starts, in event order; completions consume one. */
   const openTools: Array<{ group: number; id: string; tool: string }> = [];
+  let sawCommit = false;
   for (let i = 0; i < ev.length; i++) {
     const event = ev[i]!;
     if (event.type === "model_select" && event.call === 0) attempt += 1;
@@ -108,6 +216,13 @@ function groupTimelineCalls(ev: TimelineEventLike[], verbose: boolean): Timeline
     // Streaming deltas render coalesced inside their call block.
     if (type === "model_delta" || !isTimelineEvent(event, verbose)) continue;
     const call = typeof event.call === "number" ? event.call : undefined;
+    if (type === "model_select" && call === 0 && !event.error) {
+      // The upfront selection is attempt metadata, not a call of its own;
+      // attach it to the first request so the timeline does not invent a
+      // phantom "streaming" model call before call 1.
+      attemptSelects.set(attempt, i);
+      continue;
+    }
     if (type === "model_select" || type === "model_request") {
       const key = `${attempt}:${call ?? "?"}`;
       const open = openModels.get(key);
@@ -117,7 +232,10 @@ function groupTimelineCalls(ev: TimelineEventLike[], verbose: boolean): Timeline
       }
       openModels.set(key, groups.length);
       ordinal += 1;
-      groups.push({ kind: "model", first: i, members: [i], attempt, ordinal });
+      const selection = attemptSelects.get(attempt);
+      if (selection !== undefined) attemptSelects.delete(attempt);
+      const members = selection !== undefined ? [selection, i] : [i];
+      groups.push({ kind: "model", first: selection ?? i, members, attempt, ordinal });
     } else if (type === "model_call_end") {
       const key = `${attempt}:${call ?? "?"}`;
       const open = openModels.get(key);
@@ -159,9 +277,22 @@ function groupTimelineCalls(ev: TimelineEventLike[], verbose: boolean): Timeline
       } else {
         groups.push({ kind: "tool", first: i, members: [i], attempt, ordinal });
       }
+    } else if (!verbose && LANDED_TYPES.has(type)) {
+      // The initial branch push during setup is not a landing milestone.
+      if (type === "branch_pushed" && !sawCommit && event.pushed !== false) continue;
+      if (type === "commit_created") sawCommit = true;
+      const last = groups[groups.length - 1];
+      if (last && last.kind === "landed") last.members.push(i);
+      else groups.push({ kind: "landed", first: i, members: [i], attempt, ordinal });
     } else {
       groups.push({ kind: "plain", first: i, members: [i], attempt, ordinal });
     }
+  }
+  // An attempt that selected but never emitted a request still gets a block
+  // so a failed startup is visible instead of vanishing.
+  for (const [attemptNo, index] of attemptSelects) {
+    ordinal += 1;
+    groups.push({ kind: "model", first: index, members: [index], attempt: attemptNo, ordinal });
   }
   return groups;
 }
@@ -190,6 +321,16 @@ interface SubSink {
   record: (key: string, start: number, end: number) => void;
 }
 
+function modelLabelForGroup(group: TimelineGroup, ev: TimelineEventLike[]): string {
+  const members = group.members.map((index) => ev[index]!);
+  const select = members.find((event) => String(event.type) === "model_select");
+  const request = members.find((event) => String(event.type) === "model_request");
+  const end = members.find((event) => String(event.type) === "model_call_end");
+  const provider = String(end?.provider ?? request?.provider ?? "");
+  const model = String(end?.model ?? request?.model ?? "");
+  return provider || model ? `${provider}${provider && model ? "/" : ""}${model}` : String(select?.key ?? "model");
+}
+
 function renderModelCallBlock(
   group: TimelineGroup,
   ev: TimelineEventLike[],
@@ -199,256 +340,152 @@ function renderModelCallBlock(
     runDir: string;
     expandedEvent: boolean;
     compact: boolean;
+    showModel: boolean;
     thinkingByCall: Map<string, ThinkingChunk[]>;
     subs?: SubSink;
   },
 ): void {
-  const { eventLines, cols, runDir, expandedEvent, compact, thinkingByCall, subs } = opts;
+  const { eventLines, cols, runDir, expandedEvent, thinkingByCall, subs, showModel } = opts;
   const members = group.members.map((index) => ev[index]!);
   const select = members.find((event) => String(event.type) === "model_select");
   const request = members.find((event) => String(event.type) === "model_request");
   const end = members.find((event) => String(event.type) === "model_call_end");
   const time = String(members[0]!.t ?? "").slice(11, 19);
+  const usage = (end?.usage ?? {}) as { totalTokens?: number; input?: number; output?: number };
+  const modelLabel = modelLabelForGroup(group, ev);
+  const modelSuffix = showModel ? ` ${D}${trunc(modelLabel, Math.max(16, cols - 30))}${R}` : "";
+  const duration =
+    typeof end?.durationMs === "number" && end.durationMs > 0 ? ` ${D}${fmtDuration(end.durationMs)}${R}` : "";
+  // Quiet one-line model turn header: the model name stays visible when the
+  // model is selected or changes, but metrics and prompt internals move to
+  // expanded details.
   if (end) {
-    const usage = (end.usage ?? {}) as { totalTokens?: number; input?: number; output?: number };
-    // Header band: purple behind white names makes model calls readable in
-    // a scan; tokens, cost, and stop reason keep their value tones.
+    const stop = String(end.stopReason ?? "");
+    const abnormal = stop && stop !== "stop" && stop !== "toolUse" && stop !== "tool_calls";
     eventLines.push(
-      background(
-        fit(
-          `${WHITE}◉ ${B}${WHITE}Call ${group.ordinal}${R} ${GR}${time}${R} ${B}${WHITE}${String(end.provider)}${R}/${B}${WHITE}${String(end.model)}${R} ${statusColor(String(end.stopReason))}${String(end.stopReason)}${R} ${G}${fmtTokens(Number(usage.totalTokens ?? 0))}${R}${D}tok${R} ${Y}${Number(end.cost ?? 0).toFixed(5)}${R}`,
-          cols,
-        ),
-        PURPLE_BG,
-      ),
+      ` ${GR}${time}${R} ${M}◉${R} ${B}${W}Model ${group.ordinal}${R}${modelSuffix}${duration}${abnormal ? ` ${statusColor(stop)}${stop}${R}` : ""}`,
     );
   } else if (select?.error) {
-    eventLines.push(
-      background(fit(`${WHITE}◉ ${B}${WHITE}Call ${group.ordinal}${R} ${GR}${time}${R} ${RED}select error ${String(select.error)}${R}`, cols), PURPLE_BG),
-    );
-  } else {
-    // Live call: name what the model is about to answer.
-    const provider = String(request?.provider ?? "");
-    const model = String(request?.model ?? "");
-    const name = provider || model ? `${provider}${provider && model ? "/" : ""}${model}` : "model";
-    eventLines.push(
-      background(fit(`${WHITE}◌ ${B}${WHITE}Call ${group.ordinal}${R} ${GR}${time}${R} ${B}${WHITE}${name}${R} ${Y}streaming…${streamDots()}${R}`, cols), PURPLE_BG),
-    );
-  }
-  // Collapse policy: a compact (non-tail) past block reads as one wrapped
-  // prose sentence under the header band — a one-line sentence naming what
-  // the call decided plus a short excerpt of the final answer (or of the
-  // thinking when there is no answer). The raw ok/ERR token line stays in
-  // verbose (expanded) mode only. The newest block stays open to unfold
-  // live; when it ends it collapses to this same excerpt, so the body does
-  // not jump in content.
-  if (compact && !expandedEvent && end) {
-    const callChunks = typeof end.call === "number"
-      ? (thinkingByCall.get(`${group.attempt}:${end.call}`) ?? [])
-      : [];
-    const textChunk = callChunks
-      .filter((chunk) => chunk.kind === "text")
-      .map((chunk) => chunk.text)
-      .join("");
-    const reasoning = callChunks
-      .filter((chunk) => chunk.kind === "thinking")
-      .map((chunk) => chunk.text)
-      .join("\n")
-      .trim();
-    const output = (
-      typeof end.text === "string" && end.text.trim().length > 0
-        ? end.text
-        : textChunk
-    ).trim();
-    const answer = output || reasoning;
-    // One-line prose sentence naming what the call did, then a short wrapped
-    // excerpt of the final answer (or of the thinking when there is no
-    // answer). No raw ok/ERR token line and no raw tail or token arrow in
-    // collapsed mode — those stay for verbose (expanded) only.
-    const verdict = end.isError ? "failed" : output ? "answered" : "reasoned only";
-    eventLines.push(`    ${end.isError ? RED : G}${verdict}${R} ${D}(space to expand)${R}`);
-    const excerpt = answer ? answer.split(/\s+/).slice(0, 60).join(" ") : "";
-    if (excerpt) {
-      for (const wrapped of wrapText(excerpt.trim(), Math.max(30, cols - 6))) eventLines.push(`    ${W}${wrapped}${R}`);
-    } else {
-      eventLines.push(`    ${D}no text${R}`);
-    }
-    eventLines.push(`    ${D}· end Call ${group.ordinal}${R}`);
+    eventLines.push(` ${GR}${time}${R} ${RED}◉ Model ${group.ordinal} selection failed: ${String(select.error)}${R}`);
     return;
+  } else {
+    eventLines.push(
+      ` ${GR}${time}${R} ${M}◌${R} ${B}${W}Model ${group.ordinal}${R}${modelSuffix} ${Y}streaming…${streamDots()}${R}`,
+    );
   }
-  // Selection detail stays available under the block (expanded only).
-  if (expandedEvent && select && Array.isArray(select.candidates)) {
-    const estimate = (select.estimate ?? {}) as { inputTokens?: number; outputTokens?: number };
-    eventLines.push(`    ${BL}select${R} ${C}${String(select.key)}${R} ${D}${select.estimate ? `${estimate.inputTokens ?? 0}+${estimate.outputTokens ?? 0} tok` : ""}${R}`);
-    for (const candidate of select.candidates.slice(0, 4)) {
-      const chosen = candidate.key === select.key ? `${C}✓${R}` : " ";
-      eventLines.push(`    ${chosen} ${candidate.key} ${D}fit ${Number(candidate.fit ?? 0).toFixed(2)}${R}`);
-    }
-  }
-  if (request) {
-    const messages = Number(request.messages ?? 0);
-    const chars = Number(request.chars ?? 0);
-    const inputFile = typeof request.inputFile === "string" ? request.inputFile : "";
-    eventLines.push(`    ${BL}→${R} ${D}request${R} ${D}${messages} msg · ${fmtTokens(chars)} chars${R}${inputFile ? ` ${D}full prompt in file${R}` : ""}`);
-    // The event preview is head-only (log cap). When a full prompt file was
-    // recorded, expanding loads the exact text the model saw; otherwise fall
-    // back to the capped preview.
-    const promptText = inputFile
-      ? (() => {
-          const abs = join(runDir, inputFile);
-          if (!abs.startsWith(runDir) || !existsSync(abs)) return null;
-          try { return readFileSync(abs, "utf8"); } catch { return null; }
-        })()
-      : null;
-    const sections = promptText ? contextSections(promptText).slice(0, 20) : [];
-    if (promptText !== null) {
-      // Collapsed: show tail of the raw text + one dim line per section.
-      const textLines = promptText.split("\n");
-      while (textLines.length > 0 && textLines[textLines.length - 1]!.trim() === "") textLines.pop();
-      if (!expandedEvent) {
-        eventLines.push(`    ${D}… full prompt ${chars.toLocaleString()} chars · ${sections.length} sections · space to expand${R}`);
-        for (const line of textLines.slice(-4)) {
-          for (const wrapped of wrapText(line, Math.max(30, cols - 6))) eventLines.push(`    ${D}${wrapped}${R}`);
-        }
-        if (sections.length > 0) {
-          const parts = sections.map((s) => `${s.kind} ${s.size}`);
-          eventLines.push(`    ${D}${parts.join(" · ")}${R}`);
-        }
-      } else if (sections.length > 0) {
-        // Expanded: one collapsed sub-section per context section, each with
-        // its own toggle so a large model input opens only the part of
-        // interest instead of one flat wall.
-        eventLines.push(`    ${BL}↧${R} ${D}… full prompt ${chars.toLocaleString()} chars · ${sections.length} sections${R} ${D}(space toggles a section)${R}`);
-        for (const [i, section] of sections.entries()) {
-          const subKey = `${subs!.prefix}${i}`;
-          const headerStart = eventLines.length;
-          const isOpen = subs!.expanded.has(subKey);
-          eventLines.push(
-            `    ${isOpen ? `${D}▾` : `${G}▸`}${R} ${W}${section.kind}:${section.source}${R} ${D}${section.size}${R}`,
-          );
-          if (isOpen) {
-            const bodyLines = section.body.split("\n");
-            const shown = bodyLines.slice(0, 40);
-            for (const line of shown) {
-              for (const wrapped of wrapText(line, Math.max(30, cols - 6))) eventLines.push(`    ${D}${wrapped}${R}`);
-            }
-            if (bodyLines.length > 40) {
-              eventLines.push(`    ${D}… ${bodyLines.length - 40} more lines${R}`);
-            }
-          }
-          subs!.record(subKey, headerStart, eventLines.length);
-        }
-      } else {
-        // Expanded, no recognized sections: fall back to a readable wrap of
-        // the whole prompt (one flowing paragraph), never a raw line dump.
-        eventLines.push(`    ${BL}↧${R} ${D}… full prompt ${chars.toLocaleString()} chars${R}`);
-        const body = promptText.split(/\s+/).join(" ");
-        for (const wrapped of wrapText(body.trim(), Math.max(30, cols - 6))) eventLines.push(`    ${D}${wrapped}${R}`);
-      }
-    } else {
-      if (expandedEvent && inputFile) {
-        eventLines.push(`    ${Y}full prompt file missing (${inputFile}); showing capped preview${R}`);
-      }
-      const input = typeof request.input === "string" ? request.input : "";
-      if (input) {
-        const inputLines = input.split("\n");
-        while (inputLines.length > 0 && inputLines[inputLines.length - 1]!.trim() === "") inputLines.pop();
-        // The head is the repeating system prompt; the tail is the unique
-        // send for this call, so the preview shows the tail.
-        const shown = expandedEvent ? inputLines : inputLines.slice(-4);
-        if (!expandedEvent && inputLines.length > 4) {
-          eventLines.push(`    ${D}… ${inputLines.length - 4} head lines hidden (space to expand${inputFile ? "; full prompt in file" : ""})${R}`);
-        }
-        for (const line of shown) {
-          for (const wrapped of wrapText(line, Math.max(30, cols - 6))) eventLines.push(`    ${D}${wrapped}${R}`);
-        }
-      }
-    }
-    // Live streaming view: while this call has no model_call_end yet, its
-    // coalesced thinking/response text renders here as it arrives.
-    const liveChunks = typeof request.call === "number"
+
+  // Streamed/recorded response text for this call.
+  const callChunks = typeof end?.call === "number"
+    ? (thinkingByCall.get(`${group.attempt}:${end.call}`) ?? [])
+    : typeof request?.call === "number"
       ? (thinkingByCall.get(`${group.attempt}:${request.call}`) ?? [])
       : [];
-    for (const chunk of liveChunks) {
-      if (chunk.complete) continue;
-      const text = chunk.text.trim();
-      if (!text) continue;
-      const isThinking = chunk.kind === "thinking";
-      eventLines.push(`    ${M}${isThinking ? "thinking" : "output"}${R}${Y} live${streamDots()}${R}`);
-      for (const wrapped of wrapText(text, Math.max(30, cols - 6))) {
-        eventLines.push(`    ${isThinking ? D : W}${wrapped}${R}`);
-      }
-    }
-  }
-  if (!end) return;
-  // The response: final output plus thinking, keyed to this call.
-  const callChunks = typeof end.call === "number"
-    ? (thinkingByCall.get(`${group.attempt}:${end.call}`) ?? [])
-    : [];
   const textChunk = callChunks
     .filter((chunk) => chunk.kind === "text")
     .map((chunk) => chunk.text)
     .join("");
   const output = (
-    typeof end.text === "string" && end.text.trim().length > 0
-      ? end.text
-      : textChunk
+    typeof end?.text === "string" && end.text.trim().length > 0 ? end.text : textChunk
   ).trim();
-  // Expanded response: a visibly separated thinking section followed by the
-  // final answer. Thought comes first, on a distinct heading with a dim
-  // divider line beneath, then the answer heading — so reasoning and answer
-  // are never a flat indented wall. Both are whole wrapped prose (no raw
-  // JSON, no truncated fragmenting).
   const thinking = callChunks
     .filter((chunk) => chunk.kind === "thinking")
     .map((chunk) => chunk.text)
     .join("\n")
     .trim();
-  const responseBody = (() => {
-    let body = "";
-    if (expandedEvent) {
-      body = output
-        ? `${output}\n\n${thinking}`
-        : thinking;
-    } else {
-      // Collapse to a short settled excerpt on call end, so collapsing a
-      // live block does not jump the content.
-      body = output || thinking;
-    }
-    return body;
-  })();
-  const responseLines = responseBody
-    ? responseBody.split("\n")
-    : [];
-  if (responseLines.length === 0) {
-    eventLines.push(`    ${M}←${R} ${M}output${R} ${D}(empty)${R}`);
-  } else if (expandedEvent) {
-    // Thinking block, when present.
-    if (thinking) {
-      eventLines.push(`    ${M}…${R} ${M}thinking${R}`);
-      for (const wrapped of wrapText(thinking, Math.max(30, cols - 6))) {
-        eventLines.push(`    ${D}${wrapped}${R}`);
+  const liveThinking = callChunks
+    .filter((chunk) => chunk.kind === "thinking" && !chunk.complete)
+    .map((chunk) => chunk.text)
+    .join("\n")
+    .trim();
+
+  // Thinking is a detail: collapsed to one line until expanded, except while
+  // it is actively streaming so reasoning is visible live.
+  const thinkingText = end ? thinking || liveThinking : thinking;
+  if (thinkingText) {
+    if (expandedEvent || (!end && Boolean(liveThinking))) {
+      eventLines.push(`   ${M}Thinking${R}`);
+      for (const wrapped of wrapText(thinkingText, Math.max(24, cols - 4))) {
+        eventLines.push(`   ${D}${wrapped}${R}`);
       }
-      eventLines.push(`    ${D}·—·${R}`);
-    }
-    // Answer block.
-    eventLines.push(`    ${M}←${R} ${M}answered${R}`);
-    for (const wrapped of wrapText(output || thinking, Math.max(30, cols - 6))) {
-      eventLines.push(`    ${W}${wrapped}${R}`);
-    }
-  } else {
-    const excerpt = responseBody.split(/\s+/).slice(0, 60).join(" ");
-    for (const wrapped of wrapText(excerpt.trim(), Math.max(30, cols - 6))) {
-      eventLines.push(`    ${W}${wrapped}${R}`);
+    } else {
+      const words = thinkingText.split(/\s+/).filter(Boolean).length;
+      eventLines.push(`   ${D}▸ Thinking · ${words} words · space to expand${R}`);
     }
   }
-  const usage = (end.usage ?? {}) as { input?: number; output?: number };
+
+  // The full assistant message stays visible by default (no 60-word excerpt,
+  // no collapse mid-sentence). While live, show the streamed text as it arrives.
+  if (output) {
+    for (const wrapped of wrapText(output, Math.max(24, cols - 4))) {
+      eventLines.push(`   ${W}${wrapped}${R}`);
+    }
+  } else if (end?.isError) {
+    eventLines.push(`   ${RED}${String(end.error ?? end.errorMessage ?? "model call failed")}${R}`);
+  }
+
+  // Expanded details: model selection, call metrics, and the prompt view.
   if (expandedEvent) {
-    eventLines.push(`    ${D}input ${usage.input ?? 0}  output ${usage.output ?? 0}${R}`);
+    eventLines.push(
+      `   ${D}${trunc(modelLabel, Math.max(16, cols - 34))} · ${String(end?.stopReason ?? "pending")} · in ${Number(usage.input ?? 0)} / out ${Number(usage.output ?? 0)} tok · $${Number(end?.cost ?? 0).toFixed(5)}${R}`,
+    );
+    if (select && Array.isArray(select.candidates)) {
+      const estimate = (select.estimate ?? {}) as { inputTokens?: number; outputTokens?: number };
+      eventLines.push(`   ${BL}select${R} ${C}${String(select.key)}${R} ${D}${select.estimate ? `${estimate.inputTokens ?? 0}+${estimate.outputTokens ?? 0} tok` : ""}${R}`);
+      for (const candidate of select.candidates.slice(0, 4)) {
+        const chosen = candidate.key === select.key ? `${C}✓${R}` : " ";
+        eventLines.push(`    ${chosen} ${candidate.key} ${D}fit ${Number(candidate.fit ?? 0).toFixed(2)}${R}`);
+      }
+    }
+    if (request) {
+      const messages = Number(request.messages ?? 0);
+      const chars = Number(request.chars ?? 0);
+      const inputFile = typeof request.inputFile === "string" ? request.inputFile : "";
+      eventLines.push(`   ${D}Prompt · ${messages} msg · ${fmtTokens(chars)} chars${inputFile ? " · full text in file" : ""} · space on a section to open${R}`);
+      const promptText = inputFile
+        ? (() => {
+            const abs = join(runDir, inputFile);
+            if (!abs.startsWith(runDir) || !existsSync(abs)) return null;
+            try { return readFileSync(abs, "utf8"); } catch { return null; }
+          })()
+        : null;
+      const sections = promptText ? contextSections(promptText).slice(0, 20) : [];
+      if (promptText !== null && sections.length > 0) {
+        for (const [i, section] of sections.entries()) {
+          const subKey = `${subs!.prefix}${i}`;
+          const headerStart = eventLines.length;
+          const isOpen = subs!.expanded.has(subKey);
+          eventLines.push(
+            `   ${isOpen ? `${D}▾` : `${G}▸`}${R} ${W}${section.kind}:${section.source}${R} ${D}${section.size}${R}`,
+          );
+          if (isOpen) {
+            const bodyLines = section.body.split("\n");
+            const shown = bodyLines.slice(0, 40);
+            for (const line of shown) {
+              for (const wrapped of wrapText(line, Math.max(24, cols - 6))) eventLines.push(`     ${D}${wrapped}${R}`);
+            }
+            if (bodyLines.length > 40) eventLines.push(`     ${D}… ${bodyLines.length - 40} more lines${R}`);
+          }
+          subs!.record(subKey, headerStart, eventLines.length);
+        }
+      } else if (promptText !== null) {
+        const body = promptText.split(/\s+/).join(" ");
+        eventLines.push(`   ${D}… full prompt ${chars.toLocaleString()} chars${R}`);
+        const bodyLines = wrapText(body.trim(), Math.max(24, cols - 4));
+        for (const wrapped of bodyLines.slice(0, 24)) eventLines.push(`   ${D}${wrapped}${R}`);
+        if (bodyLines.length > 24) eventLines.push(`   ${D}… ${bodyLines.length - 24} more lines${R}`);
+      } else if (inputFile) {
+        eventLines.push(`   ${Y}full prompt file missing (${inputFile})${R}`);
+      } else {
+        const input = typeof request.input === "string" ? request.input : "";
+        if (input) {
+          const inputLines = input.split("\n");
+          for (const line of inputLines.slice(-4)) {
+            for (const wrapped of wrapText(line, Math.max(24, cols - 6))) eventLines.push(`   ${D}${wrapped}${R}`);
+          }
+        }
+      }
+    }
   }
-  // Close marker: makes the block boundary explicit even when the next
-  // block opens with the same purple band.
-  eventLines.push(`    ${D}· end Call ${group.ordinal}${R}`);
 }
 
 /**
@@ -604,122 +641,238 @@ function editFileLines(file: Record<string, unknown>, cols: number): string[] {
   return out;
 }
 
+function editStats(args: Record<string, unknown> | undefined): { add: number; del: number } {
+  let add = 0;
+  let del = 0;
+  const lineCount = (value: unknown): number =>
+    String(value ?? "").split("\n").filter((line) => line.trim().length > 0).length;
+  const count = (file: Record<string, unknown>): void => {
+    if (Array.isArray(file.edits)) {
+      for (const hunk of file.edits as Array<Record<string, unknown>>) {
+        del += lineCount(hunk.oldString);
+        add += lineCount(hunk.newString);
+      }
+    } else if (file.oldString !== undefined || file.newString !== undefined) {
+      del += lineCount(file.oldString);
+      add += lineCount(file.newString);
+    } else if (typeof file.content === "string") {
+      add += lineCount(file.content);
+    }
+  };
+  if (args) {
+    if (Array.isArray(args.files)) {
+      for (const file of args.files as Array<Record<string, unknown>>) count(file);
+    } else {
+      count(args);
+    }
+  }
+  return { add, del };
+}
+
 function renderToolCallBlock(
   start: TimelineEventLike,
   completion: TimelineEventLike | undefined,
   opts: { eventLines: string[]; cols: number; expandedEvent: boolean; compact: boolean; subs?: SubSink },
 ): void {
-  const { eventLines, cols, expandedEvent, compact, subs } = opts;
+  const { eventLines, cols, expandedEvent, subs } = opts;
   const time = String(start.t ?? "").slice(11, 19);
   const tool = String(start.tool ?? "");
   const isEdit = tool === "write" || tool === "edit";
   const args = (start.args ?? (start as { call?: { args?: unknown } }).call?.args) as Record<string, unknown> | undefined;
-  const human = describeToolArgs(tool, args ?? undefined);
   const running = completion === undefined;
-  // Header band opens with one plain-language sentence naming the call and
-  // its object(s), so the timeline reads like prose; name, outcome, and
-  // duration keep their tones. DescribeToolSentence is the shared helper the
-  // overview activity tail uses, so both views agree.
+  const isError = !!completion?.isError;
+  const sentence = describeToolSentence(tool, args, running ? {} : {
+    isError,
+    error: isError ? toolResultReason(completion!) : undefined,
+  });
+  const stats = isEdit ? editStats(args) : { add: 0, del: 0 };
+  const statsText = isEdit && !isError && (stats.add > 0 || stats.del > 0)
+    ? ` ${G}+${stats.add}${R}${RED}−${stats.del}${R}`
+    : "";
+  const duration =
+    typeof completion?.durationMs === "number" && completion.durationMs > 0
+      ? ` ${D}${fmtDuration(completion.durationMs)}${R}`
+      : "";
   eventLines.push(
-    background(
-      fit(
-        `${!running && isEdit ? `${G}✎ ` : `${Y}⚡ `}${GR}${time}${R} ${W}${describeToolSentence(tool, args, running ? {} : { isError: !!completion!.isError, error: completion!.isError ? toolResultReason(completion!) : undefined })}${R}` +
-          (running
-            ? ` ${D}running…${streamDots()}${R}`
-            : `  ${B}${completion!.isError ? `${RED}ERR${R}` : `${G}ok${R}`}${R}${typeof completion!.durationMs === "number" ? ` ${D}${completion!.durationMs}ms${R}` : ""}`),
-        cols,
-      ),
-      PANEL_BG,
-    ),
+    ` ${GR}${time}${R} ${!running && isEdit ? `${G}✎` : `${Y}⚡`} ${W}${trunc(sentence, Math.max(20, cols - 30))}${R}${statsText}` +
+      (running
+        ? ` ${D}running…${streamDots()}${R}`
+        : ` ${isError ? `${RED}ERR${R}` : `${G}ok${R}`}${duration}`),
   );
-  // Collapse policy: a compact (non-tail) past block shows the tail of its
-  // result body — the last ~12 lines — with a "· N earlier lines" note when
-  // earlier lines were cut. The request/→ and response/← label stay so the
-  // block still reads as a block, not a floating line.
-  if (compact && !expandedEvent && completion && !running) {
-    const isError = !!completion.isError;
-    const all = printable(stripAnsi(resultText(completion.result))).split("\n").filter((line) => line.trim().length > 0);
-    eventLines.push(`    ${Y}→${R} ${D}request${R}${human ? ` ${W}${trunc(human, Math.max(12, cols - 8))}${R}` : ""}`);
-    eventLines.push(`    ${isError ? RED : G}←${R} ${D}response${R}`);
-    if (all.length > 0) {
-      const tail = tailLines(all, 12);
-      const tone = isError ? RED : D;
-      for (const line of tail) {
-        for (const wrapped of wrapText(trunc(line, Math.max(20, cols - 8)), Math.max(20, cols - 8))) eventLines.push(`      ${tone}${wrapped}${R}`);
-      }
-    }
-    eventLines.push(`    ${isError ? RED : G}${isError ? "ERR" : "ok"}${R} ${D}(space to expand)${R}`);
-    return;
-  }
-  // The request: one-line human args by default; key: value body expanded.
-  eventLines.push(`    ${Y}→${R} ${D}request${R}${human ? ` ${W}${trunc(human, Math.max(12, cols - 8))}${R}` : ""}`);
-  const fileArgs = expandedEvent && args && Array.isArray(args.files) && subs
-    ? (args.files as Array<Record<string, unknown>>)
-    : null;
-  if (fileArgs && fileArgs.length > 0) {
-    // Expanded: one collapsed sub-section per touched file, each with its own
-    // toggle, instead of one flat request/response wall.
-    eventLines.push(`    ${BL}↧${R} ${D}${fileArgs.length} files${R} ${D}(space toggles a file)${R}`);
-    for (const [i, file] of fileArgs.entries()) {
-      const subKey = `${subs!.prefix}${i}`;
-      const headerStart = eventLines.length;
-      const isOpen = subs!.expanded.has(subKey);
-      const path = typeof file.path === "string" ? file.path : "?";
-      const label = isEdit ? `diff ${path}` : path;
-      const hunks = isEdit
-        ? Array.isArray(file.edits)
-          ? (file.edits as unknown[]).length
-          : file.oldString !== undefined
-            ? 1
-            : 0
-        : 0;
-      eventLines.push(`    ${isOpen ? `${D}▾` : `${G}▸`}${R} ${W}${trunc(label, Math.max(16, cols - 12))}${R}${hunks > 0 ? ` ${D}· ${hunks} ${hunks === 1 ? "hunk" : "hunks"}${R}` : ""}`);
-      if (isOpen) {
-        const body = isEdit ? editFileLines(file, cols) : describeToolBody(tool, file);
-        for (const raw of body) {
-          const tone = isEdit && raw.startsWith("+") ? G : isEdit && raw.startsWith("-") ? RED : D;
-          for (const wrapped of wrapText(printable(stripAnsi(raw)), Math.max(20, cols - 8))) {
-            eventLines.push(`      ${tone}${wrapped}${R}`);
+
+  // Expand details: the full request body plus per-file sub-sections for batch
+  // edits, or the full result body shaped per tool when there is no edit diff.
+  if (expandedEvent && args) {
+    const fileArgs = Array.isArray(args.files) && subs ? (args.files as Array<Record<string, unknown>>) : null;
+    if (fileArgs && fileArgs.length > 0) {
+      eventLines.push(`   ${D}${fileArgs.length} files · space toggles a file${R}`);
+      for (const [i, file] of fileArgs.entries()) {
+        const subKey = `${subs!.prefix}${i}`;
+        const headerStart = eventLines.length;
+        const isOpen = subs!.expanded.has(subKey);
+        const path = typeof file.path === "string" ? file.path : "?";
+        const hunks = isEdit
+          ? Array.isArray(file.edits)
+            ? (file.edits as unknown[]).length
+            : file.oldString !== undefined || file.content !== undefined
+              ? 1
+              : 0
+          : 0;
+        eventLines.push(
+          `   ${isOpen ? `${D}▾` : `${G}▸`}${R} ${W}${trunc(path, Math.max(16, cols - 16))}${R}${hunks > 0 ? ` ${D}· ${hunks} ${hunks === 1 ? "hunk" : "hunks"}${R}` : ""}`,
+        );
+        if (isOpen) {
+          const body = isEdit ? editFileLines(file, cols) : describeToolBody(tool, file);
+          for (const raw of body) {
+            const tone = isEdit && raw.startsWith("+") ? G : isEdit && raw.startsWith("-") ? RED : D;
+            for (const wrapped of wrapText(printable(stripAnsi(raw)), Math.max(20, cols - 8))) {
+              eventLines.push(`     ${tone}${wrapped}${R}`);
+            }
           }
         }
+        subs!.record(subKey, headerStart, eventLines.length);
       }
-      subs!.record(subKey, headerStart, eventLines.length);
-    }
-  } else if (expandedEvent && args) {
-    for (const raw of describeToolBody(tool, args)) {
-      for (const wrapped of wrapText(printable(stripAnsi(raw)), Math.max(20, cols - 8))) {
-        eventLines.push(`      ${D}${wrapped}${R}`);
+    } else {
+      for (const raw of describeToolBody(tool, args)) {
+        for (const wrapped of wrapText(printable(stripAnsi(raw)), Math.max(20, cols - 6))) {
+          eventLines.push(`   ${D}${wrapped}${R}`);
+        }
       }
     }
   }
   if (running) return;
+
   const result = completion!.result;
-  const showDiff = isEdit && !expandedEvent;
-  const showResult = result !== undefined && (expandedEvent || !isEdit);
-  if (!showDiff && !showResult) return;
-  eventLines.push(`    ${completion!.isError ? RED : G}←${R} ${D}response${R}`);
-  if (showDiff) {
-    // The diff is the meat of an edit; the raw result ("ok") is not.
-    const maxDiffLines = expandedEvent ? cols - 6 : 5;
-    for (const line of editSummaryLines(completion!, cols - 6, maxDiffLines).slice(1)) {
+  const plainResult = printable(stripAnsi(resultText(result))).trim();
+  if (isEdit) {
+    // Edits show their diff inline; the raw "ok" result carries no value.
+    const editEvent = completion!.args !== undefined
+      ? completion!
+      : ({ ...completion!, args: start.args ?? (start as { call?: { args?: unknown } }).call?.args } as TimelineEventLike);
+    const maxDiffLines = expandedEvent ? Math.max(40, cols) : 10;
+    const diff = editSummaryLines(editEvent, Math.max(20, cols - 6), maxDiffLines).slice(1);
+    for (const line of diff) {
       const tone = line.startsWith("+") ? G : line.startsWith("-") ? RED : D;
-      eventLines.push(`    ${tone}${trunc(line, Math.max(16, cols - 8))}${R}`);
+      for (const wrapped of wrapText(line, Math.max(18, cols - 8))) {
+        eventLines.push(`   ${tone}${wrapped}${R}`);
+      }
+    }
+    return;
+  }
+
+  if (isError) {
+    const lines = plainResult ? plainResult.split("\n").filter((line) => line.trim()) : ["(error with no message)"];
+    for (const line of lines.slice(0, expandedEvent ? 24 : 2)) {
+      for (const wrapped of wrapText(trunc(line, Math.max(20, cols - 8)), Math.max(20, cols - 6))) {
+        eventLines.push(`   ${RED}${wrapped}${R}`);
+      }
+    }
+    if (!expandedEvent && lines.length > 2) eventLines.push(`   ${D}… ${lines.length - 2} more lines · space to expand${R}`);
+    return;
+  }
+
+  if (expandedEvent) {
+    for (const raw of toolResultLines(tool, result, false, args, completion!)) {
+      for (const wrapped of wrapText(printable(stripAnsi(raw)), Math.max(20, cols - 6))) {
+        eventLines.push(`   ${D}${wrapped}${R}`);
+      }
+    }
+    return;
+  }
+
+  // Collapsed successful non-edit tools: keep only useful summary lines.
+  // Reads/inspects/searches are already named by the header; commands show the
+  // tail of their output, and short-result tools show their first lines.
+  const lines = plainResult ? plainResult.split("\n").filter((line) => line.trim()) : [];
+  if (tool === "command") {
+    const tail = tailLines(lines, 4);
+    for (const line of tail) {
+      for (const wrapped of wrapText(trunc(line, Math.max(20, cols - 8)), Math.max(20, cols - 6))) {
+        eventLines.push(`   ${D}${wrapped}${R}`);
+      }
+    }
+  } else if (["context", "ask", "skill", "artifact", "reference", "issue"].includes(tool) && lines.length > 0) {
+    for (const line of lines.slice(0, 2)) {
+      for (const wrapped of wrapText(trunc(line, Math.max(20, cols - 8)), Math.max(20, cols - 6))) {
+        eventLines.push(`   ${D}${wrapped}${R}`);
+      }
     }
   }
-  if (showResult) {
-    const isError = !!completion!.isError;
-    const all = printable(stripAnsi(resultText(result))).split("\n").filter((line) => line.trim().length > 0);
-    if (expandedEvent) {
-      // Full body shaped per tool; errors read as errors in RED.
-      for (const raw of toolResultLines(tool, result, isError, args, completion!)) {
-        const tone = isError ? RED : isEdit && raw.startsWith("+") ? G : isEdit && raw.startsWith("-") ? RED : D;
-        for (const wrapped of wrapText(printable(stripAnsi(raw)), Math.max(20, cols - 8))) {
-          eventLines.push(`      ${tone}${wrapped}${R}`);
-        }
+}
+
+function landedEventText(event: TimelineEventLike): string {
+  const type = eventType(event);
+  const text = (value: unknown): string => (typeof value === "string" ? value : "");
+  switch (type) {
+    case "worktree_created":
+      return "worktree created";
+    case "branch_created":
+      return `branch ${text(event.branch)} created`;
+    case "commit_created":
+      return `commit ${text(event.sha).slice(0, 8)} created`;
+    case "branch_pushed":
+      return event.pushed === false
+        ? `push failed: ${text(event.branch)}`
+        : `pushed ${text(event.branch)}`;
+    case "merge_started":
+      return `merge started: ${text(event.branch)}`;
+    case "merge_lock_wait":
+      return "waiting for merge lock";
+    case "merge_locked":
+      return `merge lock held (${Number(event.waitMs ?? 0)}ms)`;
+    case "merge_step":
+      return `${event.ok ? "✓" : "✗"} ${text(event.what)} (${fmtDuration(Number(event.durationMs ?? 0))})`;
+    case "main_build_started":
+      return "main build started";
+    case "main_build_finished":
+      return `${event.ok ? "✓" : "✗"} main build ${event.ok ? "passed" : "failed"} (${fmtDuration(Number(event.durationMs ?? 0))})`;
+    case "merge_completed":
+      return `✓ merged into main (${fmtDuration(Number(event.durationMs ?? 0))})`;
+    case "merge_failed":
+      return `✗ merge failed${event.detail ? `: ${text(event.detail)}` : ""}`;
+    case "branch_merged":
+      return `branch merged${event.mergeCommit ? ` (${text(event.mergeCommit).slice(0, 8)})` : ""}`;
+    default:
+      return describeTimelineEvent(event);
+  }
+}
+
+function renderLandedBlock(
+  group: TimelineGroup,
+  ev: TimelineEventLike[],
+  opts: { eventLines: string[]; cols: number; expandedEvent: boolean },
+): void {
+  const { eventLines, cols, expandedEvent } = opts;
+  const members = group.members.map((index) => ev[index]!);
+  const time = String(members[0]?.t ?? "").slice(11, 19);
+  const failed = members.some(
+    (event) =>
+      eventType(event) === "merge_failed" ||
+      (eventType(event) === "branch_pushed" && event.pushed === false) ||
+      (eventType(event) === "main_build_finished" && event.ok === false) ||
+      (eventType(event) === "merge_step" && event.ok === false),
+  );
+  const completed = members.find((event) => eventType(event) === "merge_completed");
+  const commit = members.find((event) => eventType(event) === "commit_created");
+  const mergedMs = completed && typeof completed.durationMs === "number" ? `${Math.round(completed.durationMs / 100) / 10}s` : "";
+  const bits: string[] = [];
+  if (commit && typeof commit.sha === "string") bits.push(`commit ${commit.sha.slice(0, 8)}`);
+  if (completed && mergedMs) bits.push(`merged in ${mergedMs}`);
+  if (failed) {
+    const failure = members.find((event) => landedEventText(event).startsWith("✗"));
+    bits.push(failure ? landedEventText(failure) : "landing failed");
+  }
+  const label = failed ? `${RED}✗ Landed failed${R}` : `${G}✓ Landed${R}`;
+  const detail = bits.length > 0 ? ` ${D}· ${trunc(bits.join(" · "), Math.max(12, cols - 28))}${R}` : "";
+  const hint = !expandedEvent && members.length > 1 ? ` ${D}· ${members.length} steps (space to expand)${R}` : "";
+  eventLines.push(` ${GR}${time}${R} ${label}${detail}${hint}`);
+  if (expandedEvent) {
+    for (const event of members) {
+      const line = landedEventText(event);
+      const tone = line.startsWith("✗") ? RED : D;
+      for (const wrapped of wrapText(trunc(line, Math.max(20, cols - 8)), Math.max(20, cols - 6))) {
+        eventLines.push(`   ${tone}${wrapped}${R}`);
       }
-    } else {
-      for (const line of all.slice(0, 3)) eventLines.push(`      ${trunc(line, Math.max(20, cols - 8))}`);
-      if (all.length > 3) eventLines.push(`      ${D}… (${all.length - 3} more; space to expand)${R}`);
     }
   }
 }
@@ -763,7 +916,6 @@ export function renderRunDetail(props: RunDetailProps): RunDetailFrame {
     // rendering agree.
     const relatedList = relatedRuns(props.scopedRuns, s);
     const thinking = thinkingChunks(ev);
-    const recentActivity = ev.filter((event) => isTimelineEvent(event, false)).slice(-8);
     // What the run is currently waiting on. The 1s redraw tick animates
     // the dots, so a live wait visibly advances instead of looking frozen.
     const waiting = waitingForRun(s, ev, { hasPendingQuestion: Boolean(pending) });
@@ -827,7 +979,7 @@ export function renderRunDetail(props: RunDetailProps): RunDetailFrame {
             hint("j/k", "move", Y),
             hint("space", "expand", G),
             hint("F", `follow ${timelineFollow ? "ON" : "OFF"}`, Y),
-            hint("v", props.timelineHumanReadable ? "human readable ON" : "human readable OFF"),
+            hint("v", props.timelineHumanReadable ? "raw events OFF" : "raw events ON"),
           ]
         : section === "processes"
           ? [
@@ -865,9 +1017,10 @@ export function renderRunDetail(props: RunDetailProps): RunDetailFrame {
     ).map((line) => background(fit(` ${line}`, cols), theme.sectionBg));
     const ctxUsage = contextUsage(s.usage, ev);
     const timeLabel = s.endedAt ? `ended ${ago(s.endedAt)} ago` : `updated ${ago(s.lastActivityAt)} ago`;
+    const modelLabel = runModelLabel(ev);
     const lines: string[] = [
       ` ${icon(s.status)} ${B}${BL}${s.id}${R}  ${statusColor(s.status)}${s.status.toUpperCase()}${R}  ${agentTone(s.agent)}${s.agent}${R}  ${G}${s.modelCalls}${R} call(s)  ${Y}${fmtMoney(s.cost.actual)}${R}  ${D}${timeLabel}${R}`,
-      ` ${M}${fmtRunTokens(s.usage.totalTokens)}${R}${D} total${R}`,
+      ` ${M}${fmtRunTokens(s.usage.totalTokens)}${R}${D} total${R}${modelLabel ? `  ${D}·${R} ${C}${trunc(modelLabel, Math.max(18, cols - 28))}${R}` : ""}`,
     ];
     footerCtx = `${C}ctx${R} ${W}${fmtRunTokens(ctxUsage.tokens)}${R}`;
     const itemId = s.itemId ?? s.packetId;
@@ -879,60 +1032,129 @@ export function renderRunDetail(props: RunDetailProps): RunDetailFrame {
     if (wl) lines.push(wl);
     lines.push("", ...sectionBar, "");
     if (section === "overview") {
-      // Lean overview: header already carries status/agent/cost. Show the
-      // outcome plus one snippet per detail section (thinking, activity,
-      // changes) instead of duplicating their full bodies.
+      // Overview is the executive summary: outcome, request, formatted
+      // closing summary, changed files, verification, and a few meaningful
+      // highlights. The full conversation lives in Timeline.
       if (s.error || s.status === "failed" || s.status === "blocked") {
         lines.push(` ${B}${W}Status${R}`);
         const statusLabel = `[${s.status.toUpperCase()}]`;
         const statusText = s.error ? `${statusLabel} ${s.error}` : statusLabel;
-        const statusTone = RED;
-        for (const line of wrapText(statusText, cols - 4).slice(0, short ? 3 : 6)) {
-          lines.push(`  ${statusTone}${line}${R}`);
-        }
+        for (const line of wrapText(statusText, cols - 4)) lines.push(`  ${RED}${line}${R}`);
       }
       if (pending?.text) lines.push(` ${Y}? ASK${R} ${W}${trunc(pending.text, cols - 8)}${R}`);
       lines.push(` ${B}${BL}Request${R}`);
-      for (const line of wrapText(s.request, cols - 4).slice(0, 10)) lines.push(`  ${line}${R}`);
-      // The post-gate closing summary (decisions + work). Burying it in the
-      // timeline would hide the one record that explains the run, so it gets
-      // its own section. Shown for completed runs; failures already surface
-      // the error in Status above.
-      if (s.status === "completed" && s.finalText && s.finalText.trim()) {
-        lines.push("", ` ${B}${W}Summary${R} ${D}decisions + work${R}`);
-        for (const line of wrapText(s.finalText.trim(), cols - 4)) lines.push(`  ${line}${R}`);
-      }
-      // Question runs are read-only: no gates, no changes, no closing summary.
-      // The answer is the deliverable, so surface finalText as a highlighted
-      // block instead of burying it in the timeline. Shown whenever the run
-      // has produced a final answer, regardless of its terminal status.
-      if (isQuestionRun(s) && s.finalText && s.finalText.trim()) {
+      for (const line of wrapText(s.request, cols - 4)) lines.push(`  ${line}${R}`);
+
+      const final = (s.finalText ?? "").trim();
+      if (final && isQuestionRun(s)) {
         lines.push("", ` ${B}${G}Answer${R}`);
-        for (const line of wrapText(s.finalText.trim(), cols - 4)) lines.push(`  ${G}${line}${R}`);
+        lines.push(...markdownLines(final, cols - 4, 2, G));
+      } else if (final) {
+        lines.push("", ` ${B}${W}Summary${R}`);
+        lines.push(...markdownLines(final, cols - 4, 2, W));
+      } else if (s.status === "completed" && isQuestionRun(s)) {
+        lines.push("", ` ${B}${G}Answer${R} ${D}(no answer text recorded)${R}`);
       }
-      const lastThinking = thinking.length > 0 ? thinking[thinking.length - 1] : undefined;
-      if (lastThinking) {
-        lines.push("", ` ${B}${Y}Thinking snippet${R} ${D}latest · full text in Timeline${R}`);
-        for (const line of wrapText(lastThinking.text, cols - 4).slice(0, 10)) lines.push(`  ${D}${line}${R}`);
+
+      const changedFiles = props.changes.files ?? [];
+      const filePaths = new Set(changedFiles.map((file) => file.path));
+      const changeRows: string[] = [];
+      for (const file of changedFiles.slice(0, 12)) {
+        let adds = 0;
+        let dels = 0;
+        for (const line of file.diff.split("\n")) {
+          if (line.startsWith("+") && !line.startsWith("+++")) adds += 1;
+          else if (line.startsWith("-") && !line.startsWith("---")) dels += 1;
+        }
+        const code = file.code.trim() || "M";
+        changeRows.push(
+          `  ${G}✎${R} ${W}${trunc(file.path, Math.max(20, cols - 22))}${R} ${D}${code}${R} ${G}+${adds}${R}${RED}−${dels}${R}`,
+        );
       }
-      if (recentActivity.length) {
-        const activityLive =
-          waiting && waiting.kind !== "input" && waiting.kind !== "paused"
-            ? ` ${C}◌ waiting on ${trunc(waiting.label, Math.max(12, cols - 48))}${waitingDots}${R}`
-            : s.status === "running"
-              ? ` ${G}live${R}`
-              : "";
-        lines.push("", ` ${B}${C}Activity snippet${R}${activityLive} ${D}full log in Timeline${R}`);
-        for (const event of recentActivity.slice(-10)) {
-          for (const line of wrapText(describeTimelineEvent(event), cols - 4)) lines.push(`  ${line}${R}`);
+      for (const path of touched) {
+        if (filePaths.has(path)) continue;
+        if (changeRows.length >= 12) break;
+        changeRows.push(`  ${G}✎${R} ${W}${trunc(path, Math.max(20, cols - 22))}${R}`);
+      }
+      lines.push("", ` ${B}${G}Changes${R}`);
+      if (changeRows.length > 0) {
+        lines.push(...changeRows);
+        const extra = Math.max(0, changedFiles.length - Math.min(changedFiles.length, 12)) + Math.max(0, touched.length - filePaths.size);
+        if (extra > 0) lines.push(`  ${D}… ${extra} more · see Changes tab${R}`);
+      } else {
+        lines.push(`  ${D}none yet${R}`);
+      }
+
+      const gateEvent = [...ev].reverse().find((event) => event.type === "gates");
+      if (gateEvent || detail.acceptanceGates.length > 0) {
+        lines.push("", ` ${B}${C}Verification${R}`);
+        if (gateEvent) {
+          const results = Array.isArray(gateEvent.results)
+            ? (gateEvent.results as Array<{ passed?: boolean; command?: string; durationMs?: number; failure?: string; warning?: string }>)
+            : [];
+          lines.push(`  ${gateEvent.passed ? `${G}✓ passed` : `${RED}✗ failed`}${R}`);
+          for (const gate of results.slice(0, 8)) {
+            const ok = gate.passed === true;
+            const duration = typeof gate.durationMs === "number" && gate.durationMs > 0 ? ` ${D}${Math.round(gate.durationMs)}ms${R}` : "";
+            lines.push(`  ${ok ? `${G}✓` : `${RED}✗`}${R} ${W}${trunc(String(gate.command ?? ""), Math.max(16, cols - 16))}${R}${duration}${gate.warning ? ` ${Y}${trunc(gate.warning, Math.max(12, cols - 40))}${R}` : ""}`);
+            if (!ok && typeof gate.failure === "string" && gate.failure.trim()) {
+              const first = gate.failure.trim().split("\n")[0]!;
+              lines.push(`    ${RED}${trunc(first, Math.max(16, cols - 8))}${R}`);
+            }
+          }
+        } else {
+          lines.push(`  ${D}pending after finish${R}`);
+          for (const command of detail.acceptanceGates.slice(0, 8)) {
+            lines.push(`  ${D}○${R} ${W}${trunc(command, Math.max(16, cols - 12))}${R}`);
+          }
         }
       }
-      if (touched.length) {
-        lines.push("", ` ${B}${G}Changes${R}`);
-        for (const path of touched) lines.push(`  ${G}✎${R} ${W}${path}${R}`);
-      } else {
-        lines.push("", ` ${B}${G}Changes${R} ${D}none yet${R}`);
+
+      // Meaningful highlights: model narration, edits/writes, commands,
+      // gates, and failures — not internal bookkeeping events.
+      const highlights: string[] = [];
+      const addHighlight = (line: string): void => {
+        if (line && highlights[highlights.length - 1] !== line) highlights.push(line);
+      };
+      const toolArgsById = new Map<string, Record<string, unknown> | undefined>();
+      for (const event of ev) {
+        if (eventType(event) !== "tool_call_start") continue;
+        const id = toolCallIdOf(event);
+        if (!id) continue;
+        toolArgsById.set(id, (event.args ?? (event as { call?: { args?: unknown } }).call?.args) as Record<string, unknown> | undefined);
       }
+      for (const event of ev) {
+        const type = eventType(event);
+        if (type === "model_call_end") {
+          const text = typeof event.text === "string" ? event.text.trim() : "";
+          const first = text.split("\n").find((line) => line.trim().length > 0);
+          if (first) addHighlight(`  ${M}model${R} ${trunc(first.trim(), Math.max(20, cols - 12))}`);
+        } else if (type === "tool_call") {
+          const tool = String(event.tool ?? "");
+          if (tool === "edit" || tool === "write" || tool === "command") {
+            const id = toolCallIdOf(event);
+            const args = (event.args ?? toolArgsById.get(id) ?? (event as { call?: { args?: unknown } }).call?.args) as Record<string, unknown> | undefined;
+            const sentence = describeToolSentence(tool, args, event.isError ? { isError: true, error: toolResultReason(event) } : {});
+            addHighlight(`  ${event.isError ? `${RED}✗` : tool === "command" ? `${Y}⚡` : `${G}✎`}${R} ${trunc(sentence, Math.max(20, cols - 12))}`);
+          }
+        } else if (type === "gates") {
+          const results = Array.isArray(event.results)
+            ? (event.results as Array<{ passed?: boolean; command?: string }>)
+            : [];
+          const names = results.map((gate) => String(gate.command ?? "")).filter(Boolean);
+          addHighlight(
+            `  ${event.passed ? `${G}✓` : `${RED}✗`}${R} ${trunc(`${event.passed ? "gates passed" : "gates failed"}${names.length ? `: ${names.join(", ")}` : ""}`, Math.max(20, cols - 8))}`,
+          );
+        } else if (type === "error_classified" || type === "malformed_tool_call" || type === "loop_blocked" || type === "retry") {
+          const sentence = describeTimelineEvent(event);
+          addHighlight(`  ${type === "retry" ? `${Y}!` : `${RED}✗`}${R} ${trunc(sentence, Math.max(20, cols - 12))}`);
+        }
+      }
+      if (highlights.length > 0) {
+        lines.push("", ` ${B}${C}Highlights${R}`);
+        lines.push(...highlights.slice(-8));
+      }
+
       if (relatedList.length) {
         lines.push(`  ${D}related${R}  ${M}${relatedList.length}${R}`);
       }
@@ -942,9 +1164,9 @@ export function renderRunDetail(props: RunDetailProps): RunDetailFrame {
       if (context) {
         lines.push(`  ${D}context${R} ${C}${context.chars.toLocaleString()} chars / ${context.sources.length} sources${R}`);
       }
-      const w = scrollLines(lines, runScroll, bodyH);
+      const w = scrolledBody(lines, runScroll, bodyH);
       runScroll = w.scroll;
-      body = clipLines(w.lines, bodyH);
+      body = w.lines;
     } else if (section === "timeline") {
       const eventLines: string[] = [];
       /**
@@ -958,22 +1180,12 @@ export function renderRunDetail(props: RunDetailProps): RunDetailFrame {
       // the per-event renderer below; verbose mode makes every block plain,
       // so "v" keeps the raw rows.
       const groups = groupTimelineCalls(ev, timelineVerbose);
-      // The newest call block (last model or tool group) is the live tail:
-      // it renders its full body by default so output unfolds as it arrives.
-      // Collapse is derived at render time from the expanded set, never
-      // stored, so each older block auto-collapses once a new one starts.
-      let tailGroup = -1;
-      if (!timelineVerbose) {
-        for (let gi = groups.length - 1; gi >= 0; gi--) {
-          const k = groups[gi]!.kind;
-          if (k === "model" || k === "tool") { tailGroup = gi; break; }
-        }
-      }
       const compact = !timelineVerbose;
       // Sub-sections rendered inside expanded blocks (prompt sections, tool
       // files) record their line spans here so the cursor maps back to the
       // sub-section's toggle key; space on a sub-section toggles only it.
       const subList: Array<{ key: string; start: number; end: number }> = [];
+      let previousModel = "";
       for (let gi = 0; gi < groups.length; gi++) {
         const group = groups[gi]!;
         // Rhythm: exactly one blank line between blocks, none inside. The
@@ -985,13 +1197,9 @@ export function renderRunDetail(props: RunDetailProps): RunDetailFrame {
         const prefix = " ";
         const time = String(event.t ?? "").slice(11, 19);
         // The cursor can rest on any rendered line (header or body); space
-        // toggles the containing block's expansion. Block ids reuse the
-        // block's first event index, so existing expanded sets keep working.
-        // For the tail the set is inverted: present means the user collapsed
-        // the live block, absent means it stays open.
-        const userExpanded = expanded.has(`${s.id}:${group.first}`);
-        const isTail = gi === tailGroup;
-        const expandedEvent = isTail ? !userExpanded : userExpanded;
+        // toggles the containing block's details. Output and edit diffs are
+        // always visible; thinking, prompts, and full tool bodies expand.
+        const expandedEvent = expanded.has(`${s.id}:${group.first}`);
         const type = String(event.type);
         if (group.kind === "model") {
           const subs: SubSink = {
@@ -999,7 +1207,10 @@ export function renderRunDetail(props: RunDetailProps): RunDetailFrame {
             expanded,
             record: (key, start, end) => subList.push({ key, start, end }),
           };
-          renderModelCallBlock(group, ev, { eventLines, cols, runDir: detail.dir, expandedEvent, compact, thinkingByCall, subs });
+          const label = modelLabelForGroup(group, ev);
+          const showModel = label !== previousModel;
+          previousModel = label;
+          renderModelCallBlock(group, ev, { eventLines, cols, runDir: detail.dir, expandedEvent, compact, showModel, thinkingByCall, subs });
           spans.push({ start, end: eventLines.length, rep: group.first, band: start, expanded: expandedEvent });
           continue;
         }
@@ -1011,6 +1222,11 @@ export function renderRunDetail(props: RunDetailProps): RunDetailFrame {
             record: (key, start, end) => subList.push({ key, start, end }),
           };
           renderToolCallBlock(event, completion, { eventLines, cols, expandedEvent, compact, subs });
+          spans.push({ start, end: eventLines.length, rep: group.first, band: start, expanded: expandedEvent });
+          continue;
+        }
+        if (group.kind === "landed") {
+          renderLandedBlock(group, ev, { eventLines, cols, expandedEvent });
           spans.push({ start, end: eventLines.length, rep: group.first, band: start, expanded: expandedEvent });
           continue;
         }
@@ -1168,18 +1384,14 @@ export function renderRunDetail(props: RunDetailProps): RunDetailFrame {
             }
           }
         } else if (type === "run_summary") {
-          // The person-written decisions+work record wraps into complete
-          // sentences under one closing sentence, so the timeline body and the
-          // overview Summary section share the same voice.
-          eventLines.push(`${prefix} ${GR}${time}${R} ${B}${G}summary${R} ${D}${trunc(describeTimelineEvent(event), Math.max(16, cols - 8))}${R}`);
+          // The closing summary rendered as Markdown, not split into
+          // disconnected sentences. It shares the Overview's formatted block.
+          eventLines.push(` ${GR}${time}${R} ${B}${G}Summary${R}`);
           const bodyText = (s.finalText ?? "").trim();
-          const sentences = bodyText ? bodyText.split(/\n{2,}|(?<=[.!?])\s+/) : [];
-          const shown = expandedEvent ? sentences : sentences.slice(0, 5);
-          if (!expandedEvent && sentences.length > shown.length) {
-            eventLines.push(`    ${D}(… ${sentences.length - shown.length} more; space to expand)${R}`);
-          }
-          for (const sentenceLine of shown) {
-            for (const wrapped of wrapText(sentenceLine, Math.max(30, cols - 6))) eventLines.push(`    ${W}${wrapped}${R}`);
+          if (bodyText) {
+            eventLines.push(...markdownLines(bodyText, cols - 4, 2, W));
+          } else {
+            eventLines.push(`  ${D}${trunc(describeTimelineEvent(event), Math.max(16, cols - 8))}${R}`);
           }
         } else {
           const sentence = describeTimelineEvent(event);
@@ -1197,7 +1409,14 @@ export function renderRunDetail(props: RunDetailProps): RunDetailFrame {
                       : type === "context_assembled"
                         ? BL
                         : W;
-          eventLines.push(`${prefix} ${GR}${time}${R} ${tone}${trunc(sentence, Math.max(16, cols - 8))}${R}`);
+          const wrapped = wrapText(sentence, Math.max(16, cols - 8));
+          for (let i = 0; i < wrapped.length; i += 1) {
+            eventLines.push(
+              i === 0
+                ? `${prefix} ${GR}${time}${R} ${tone}${wrapped[i]}${R}`
+                : `    ${tone}${wrapped[i]}${R}`,
+            );
+          }
           // A failing gate's command is still the actionable detail; the
           // complete-sentence line above already names the first failure.
           if (type === "gates" && !event.passed && Array.isArray(event.results) && (expandedEvent || !event.passed)) {
