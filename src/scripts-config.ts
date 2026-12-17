@@ -14,9 +14,9 @@
  * Paths may be absolute, `~`, `$VAR`, or repo-relative — the same syntax the
  * mounts file accepts, because scripts often live in a sibling checkout.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, extname, isAbsolute, join } from "node:path";
+import { basename, extname, isAbsolute, join, resolve } from "node:path";
 import { parse } from "smol-toml";
 
 const NAME_RE = /^[a-z0-9][a-z0-9._-]*$/i;
@@ -108,4 +108,47 @@ export function readScriptsConfig(repoRoot: string): ScriptsConfig {
 /** Names trusted in this repo. */
 export function trustedScriptNames(repoRoot: string): Set<string> {
   return new Set(readScriptsConfig(repoRoot).entries.map((entry) => entry.name));
+}
+
+/** Real path when it exists, else the resolved absolute path (a read of a
+ * missing script should say "file not found", not lose the entry). */
+function canonical(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+/** One trusted script resolved for reading: inline command text, or the
+ * absolute file the entry names (it may live outside the repo). */
+export interface TrustedScriptSource {
+  name: string;
+  command?: string;
+  abs?: string;
+}
+
+/**
+ * Resolve a trusted script by name for a read. Trust comes from the repo's
+ * allowed_scripts.toml, so an agent may read exactly the scripts the runner
+ * may already execute — including ones outside the repo and outside every
+ * mount. Null when the name is not trusted.
+ */
+export function trustedScriptSource(repoRoot: string, name: string): TrustedScriptSource | null {
+  const entry = readScriptsConfig(repoRoot).entries.find((item) => item.name === name);
+  if (!entry) return null;
+  if (entry.command !== undefined) return { name: entry.name, command: entry.command };
+  if (!entry.path) return null;
+  return { name: entry.name, abs: canonical(resolveScriptPath(repoRoot, entry.path)) };
+}
+
+/** Absolute paths of every trusted file-backed script, canonicalized. */
+export function trustedScriptPaths(repoRoot: string): string[] {
+  const out: string[] = [];
+  for (const entry of readScriptsConfig(repoRoot).entries) {
+    if (!entry.path) continue;
+    const abs = canonical(resolveScriptPath(repoRoot, entry.path));
+    if (!out.includes(abs)) out.push(abs);
+  }
+  return out;
 }

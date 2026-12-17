@@ -12,9 +12,10 @@
  */
 import { Type, type Static } from "typebox";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import { allowlistUnderMount, capText, isBinaryFile, numberLinesCapped, resolveWithin } from "./safety.js";
+import { trustedScriptPaths, trustedScriptSource } from "../scripts-config.js";
 import { getExternalMounts, parseMountPath, type ExternalMount } from "../external/env.js";
 import { buildRepoMap, nestedDefinitionRange, rangeAround, symbolRange, type MapFile, type RepoMap } from "../map/deterministic.js";
 import { suggestTaskFilesFromMap, type SuggestedFile } from "../map/suggest.js";
@@ -199,6 +200,36 @@ function resolveExternalRead(root: string, rel: string): { abs: string; rel: str
   const admitted = allowlistUnderMount(root, rel);
   if (!admitted.ok) return null;
   return { abs: admitted.rel, rel };
+}
+
+/**
+ * Trusted-script read allowlist. The repo already trusts the scripts in
+ * allowed_scripts.toml enough to execute them, so agents may read them too,
+ * even when they live outside the repo and outside every mount:
+ * `script:<name>` names one, and an absolute path that realpaths onto a
+ * trusted script file is admitted. Returns the absolute file path, or the
+ * inline command text for command entries. Null for anything else.
+ */
+function resolveScriptRead(
+  repoRoot: string,
+  rel: string,
+): { abs: string; rel: string; command?: string } | null {
+  const marker = /^script:([a-z0-9][a-z0-9._-]*)$/i.exec(rel.trim());
+  if (marker) {
+    const source = trustedScriptSource(repoRoot, marker[1]!);
+    if (!source) return null;
+    if (source.command !== undefined) return { abs: "", rel: `script:${source.name}`, command: source.command };
+    return { abs: source.abs!, rel: source.abs! };
+  }
+  if (!isAbsolute(rel)) return null;
+  let target: string;
+  try {
+    target = realpathSync(rel);
+  } catch {
+    return null;
+  }
+  const hit = trustedScriptPaths(repoRoot).find((path) => path === target);
+  return hit ? { abs: hit, rel: hit } : null;
 }
 
 /** A bare folder mount is metadata, not a file to read. */
@@ -484,6 +515,7 @@ export function inspectTool(ctx: ToolContext): AgentTool<typeof InspectParams> {
       "Use detail=outline for signatures, summary (default) for matched bodies, full for capped bodies; " +
       "offset/limit/around/symbol page a file. This replaces read and search — do not page with offset unless paging. " +
       "A declared readonly mount is read as external/<mount>/<path>; query external lists them with their sources. " +
+      "A script trusted in .machine_code/allowed_scripts.toml is read as script:<name> (or its absolute path), even outside the repo. " +
       "On a large repo scope a regex with glob or path; a broad result returns the folders and the glob to retry with. " +
       "Batch: pass `queries` (an array of file paths) to read several files in one call.",
     parameters: InspectParams,
@@ -625,25 +657,47 @@ export function inspectTool(ctx: ToolContext): AgentTool<typeof InspectParams> {
         const externalRead = !queryIsFile
           ? resolveExternalRead(ctx.repoRoot ?? ctx.root, queryRel)
           : null;
+        // Trusted scripts are readable even outside the repo: allowed_scripts.toml
+        // already trusts them for execution. `script:<name>` names one; an
+        // absolute path is admitted only when it is exactly such a file.
+        const scriptRead = !queryIsFile && !externalRead
+          ? resolveScriptRead(ctx.repoRoot ?? ctx.root, queryRel)
+          : null;
+        if (/^script:/.test(queryRel) && !scriptRead && !queryIsFile) {
+          return fail(
+            `unknown script ${queryRel}: only scripts trusted in .machine_code/allowed_scripts.toml can be read`,
+          );
+        }
         // An absolute path outside the repo is only ever a valid read when it
-        // is an admitted mount. Anything else — an unlisted absolute path, an
-        // unknown external marker — is an escape and is refused with the same
-        // clear error resolveWithin would have produced, instead of leaking
-        // into search modes.
-        if ((isAbsolute(queryRel) || /^external:/.test(queryRel)) && !externalRead && !queryIsFile) {
+        // is an admitted mount or trusted script. Anything else — an unlisted
+        // absolute path, an unknown external marker — is an escape and is
+        // refused with the same clear error resolveWithin would have produced,
+        // instead of leaking into search modes.
+        if ((isAbsolute(queryRel) || /^external:/.test(queryRel)) && !externalRead && !scriptRead && !queryIsFile) {
           return fail(`path escapes the worktree: ${queryRel}`);
         }
-        if (anchor || queryIsFile || externalRead) {
-          const rel = queryRel;
+        if (scriptRead?.command !== undefined) {
+          return ok(
+            `<inspect query="${query}" mode="script" match="command">\n` +
+              `### ${scriptRead.rel} (inline command from allowed_scripts.toml)\n` +
+              `${scriptRead.command}\n</inspect>`,
+          );
+        }
+        if (anchor || queryIsFile || externalRead || scriptRead) {
+          // A script read shows its real location, so the agent learns where
+          // the trusted file lives; everything else keeps the query label.
+          const rel = scriptRead ? scriptRead.rel : queryRel;
           let abs: string;
-          // An admitted external read carries its own absolute source. Use it
-          // directly: `external:<name>` markers are not in-repo paths (so
-          // resolveWithin's textual in-root check passes them through to a
-          // nonexistent `external:name` file), and an admitted absolute path
-          // crosses into the mount. For everything else, resolveWithin governs
-          // and its escape refusal is returned untouched.
+          // An admitted external or script read carries its own absolute
+          // source. Use it directly: `external:<name>` markers are not in-repo
+          // paths (so resolveWithin's textual in-root check passes them through
+          // to a nonexistent `external:name` file), and an admitted absolute
+          // path crosses into the mount. For everything else, resolveWithin
+          // governs and its escape refusal is returned untouched.
           if (externalRead) {
             abs = externalRead.abs;
+          } else if (scriptRead) {
+            abs = scriptRead.abs;
           } else {
             try {
               abs = resolveWithin(ctx.root, rel);
@@ -692,7 +746,7 @@ export function inspectTool(ctx: ToolContext): AgentTool<typeof InspectParams> {
             slice = fileSlice(source, { symbol: params.symbol, offset: params.offset, limit: params.limit, around: params.around }, file, Number.MAX_SAFE_INTEGER);
           }
           if ("error" in slice) return fail(`${slice.error}. Use detail=outline to list symbols first.`);
-          const envelope = `<inspect query="${query}" mode="file" match="path">\n### ${rel}: ${slice.header}\n${slice.text}\n</inspect>`;
+          const envelope = `<inspect query="${query}" mode="${scriptRead ? "script" : "file"}" match="${scriptRead ? "trusted-script" : "path"}">\n### ${rel}: ${slice.header}\n${slice.text}\n</inspect>`;
           return ok(envelope);
         }
 

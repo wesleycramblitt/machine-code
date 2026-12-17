@@ -473,8 +473,11 @@ shape other coding agents use for long builds and generations. Scripts
 are not gates: acceptance gates are `gate:*` from
 `.machine_code/gates.toml`. Scripts must be listed in
 `.machine_code/allowed_scripts.toml` (Trust) or allowed once from the
-composer; everything else is blocked. The runner executes gates after
-`finish`; models cannot run `gate:*` mid-run. Gate commands automatically
+composer; everything else is blocked. A trusted script is also readable:
+`inspect {query: "script:<name>"}` returns its source (or inline command text)
+even when the file lives outside the repo and outside every mount, so agents
+can understand how to use it. The runner executes gates after `finish`; models
+cannot run `gate:*` mid-run. Gate commands automatically
 receive variables from the run tree's `.env` (falling back to the main
 checkout's `.env`); shell exports win over `.env`, and unrelated process
 environment values are not forwarded.
