@@ -582,6 +582,7 @@ export function cmdConfig(argv: string[]): number {
       targetArg === "tools" ? join(l.repoDir, "tools") :
       targetArg === "scripts" ? join(l.repoDir, "allowed_scripts.toml") :
       targetArg === "gates" ? join(l.repoDir, "gates.toml") :
+      targetArg === "rules" ? join(l.repoDir, "RULES.md") :
       resolve(targetArg);
     const editor = process.env.EDITOR || process.env.VISUAL;
     if (!editor) {
@@ -591,7 +592,7 @@ export function cmdConfig(argv: string[]): number {
     const result = spawnSync(`${editor}`, [target], { stdio: "inherit", shell: false });
     return result.status ?? 0;
   }
-  fail("usage: machine_code config [paths|show|edit [machine|catalogue|tools|scripts|gates|path]]");
+  fail("usage: machine_code config [paths|show|edit [machine|catalogue|tools|scripts|gates|rules|path]]");
 }
 
 /* --------------------------------------------------------------- correction */

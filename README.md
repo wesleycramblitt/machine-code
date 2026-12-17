@@ -474,7 +474,10 @@ are not gates: acceptance gates are `gate:*` from
 `.machine_code/gates.toml`. Scripts must be listed in
 `.machine_code/allowed_scripts.toml` (Trust) or allowed once from the
 composer; everything else is blocked. The runner executes gates after
-`finish`; models cannot run `gate:*` mid-run.
+`finish`; models cannot run `gate:*` mid-run. Gate commands automatically
+receive variables from the run tree's `.env` (falling back to the main
+checkout's `.env`); shell exports win over `.env`, and unrelated process
+environment values are not forwarded.
 
 An issue may also declare `post:` scripts — comma-separated
 `script:<name> [argv…]` entries the runner executes on the main checkout
@@ -487,6 +490,17 @@ issue composer edits them with `s` (features/bugs only), `machine_code
 issue create` with `--post`, and a post script must be Trusted in
 `allowed_scripts.toml` like any other script; otherwise it fails as
 blocked rather than running.
+
+### Repository rules
+
+`.machine_code/RULES.md` holds repo-specific rules for agents: conventions,
+when to run which scripts, workflow expectations, and things not to do. It is
+flat Markdown, tracked in the nested `.machine_code/` repo, and optional. When
+present it is injected into the system prompt of every run in this repository
+(capped at 16,000 characters). Rules guide behavior but are advisory: script
+trust, gates, capabilities, and allowed paths are still enforced by the
+harness. Edit it directly, from Settings, or with
+`machine_code config edit rules`.
 
 An issue carries `verification: direct|verified`:
 

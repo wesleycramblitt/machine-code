@@ -85,3 +85,35 @@ export function envValue(name: string, scope: EnvScope): string | undefined {
   }
   return machineLayer.get(name) ?? current;
 }
+
+/**
+ * Repo `.env` values for a run tree without mutating process.env. The run
+ * tree's copy wins over the main checkout's fallback; shell exports win over
+ * file values. Used by gate commands so they receive repo config without
+ * forwarding unrelated process secrets.
+ */
+export function repoDotEnv(root: string, repoRoot: string = root): Record<string, string> {
+  const out: Record<string, string> = {};
+  const files: string[] = [];
+  for (const dir of [root, repoRoot]) {
+    const file = resolve(join(dir, ".env"));
+    if (!files.includes(file)) files.push(file);
+  }
+  for (const file of files) {
+    if (!existsSync(file)) continue;
+    let values: Record<string, string | undefined>;
+    try {
+      values = parseEnv(readFileSync(file, "utf8"));
+    } catch {
+      // Malformed .env: ignore it and let the gate run without those vars.
+      continue;
+    }
+    for (const [name, value] of Object.entries(values)) {
+      if (value === undefined || name in out) continue;
+      const current = process.env[name];
+      const ours = applied.get(name);
+      out[name] = current !== undefined && current !== ours ? current : value;
+    }
+  }
+  return out;
+}

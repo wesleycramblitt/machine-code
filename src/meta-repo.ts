@@ -89,6 +89,26 @@ const TEMPLATES: Record<string, string> = {
     '# command = "make -j4"',
     "",
   ].join("\n"),
+  "RULES.md": [
+    "# Repository rules",
+    "",
+    "Repo-specific conventions for every agent run in this repository.",
+    "Rules are advisory instructions injected into the system prompt;",
+    "script trust, gates, capabilities, and allowed paths are enforced by the harness.",
+    "",
+    "## Conventions",
+    "",
+    "- (example) Use the existing helpers in `src/`; do not add new utility libraries.",
+    "",
+    "## Scripts",
+    "",
+    "- (example) Run `script:gen` after changing a generated asset; commit it first.",
+    "",
+    "## Do not",
+    "",
+    "- (example) Do not edit generated files under `dist/` by hand.",
+    "",
+  ].join("\n"),
 };
 
 function markerPath(layout: Layout): string {
@@ -352,7 +372,7 @@ export async function surgicalCommit(
 
 /** First commit of a freshly initialized nested repo. */
 async function initialCommit(layout: Layout): Promise<boolean> {
-  const candidates = [".gitignore", "gates.toml", "mounts.toml", "allowed_scripts.toml"];
+  const candidates = [".gitignore", "gates.toml", "mounts.toml", "allowed_scripts.toml", "RULES.md"];
   const paths = candidates.filter((name) => existsSync(join(layout.repoDir, name)));
   return surgicalCommit(layout, paths, "initialize nested machine_code repo");
 }

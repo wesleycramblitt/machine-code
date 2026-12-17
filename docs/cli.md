@@ -44,7 +44,9 @@ prefix.
 Machine keys come from environment variables only — never from files
 machine_code writes. `.env` files are loaded automatically by walking up from
 the current directory, then from `~/.machine_code/.env`; exported shell
-variables are never overridden.
+variables are never overridden. Acceptance gates also receive the run tree's
+`.env` values automatically (falling back to the main checkout's `.env`);
+unrelated process environment values are not forwarded to gates.
 
 The most common keys:
 

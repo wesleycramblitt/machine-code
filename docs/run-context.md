@@ -9,7 +9,7 @@
 The prompt is composed by `renderPromptMessages` in `src/context/render.ts`.
 The section order is fixed for prompt-cache stability:
 
-1. **System prompt** — role instructions for the agent.
+1. **System prompt** — role instructions for the agent, plus `.machine_code/RULES.md` repo rules when present.
 2. **Assembled context** (`<context>`) — curated sources: issues, files, knowledge,
    skills, references, parent run index lines.
 3. **Map index** — one line per directory with file counts (~1 KB, cache-stable).

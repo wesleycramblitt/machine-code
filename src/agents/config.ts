@@ -10,6 +10,7 @@ import type { AgentConfigOverrides } from "../config.js";
 import { agentDef, hasModePrompt, roleDefaultMode, roleDefaults as roleDefaultsData, roleModes, type AgentDef, type AgentName } from "../agents.js";
 import type { Layout } from "../paths.js";
 import { hasGate } from "../gates-config.js";
+import { repoRulesPrompt } from "../rules.js";
 import type { CoreToolName } from "../tools/index.js";
 import { capabilitiesFor, type Capability } from "../policy/capabilities.js";
 
@@ -246,6 +247,10 @@ export function resolveAgent(
           : hasGate(layout.repoRoot, "test")
             ? null
             : "This repo has no test runner, so never hunt for test files or test commands.";
-  const prompt = composePrompt(def, config, tools) + (testLine ? `\n${testLine}` : "");
+  const rules = repoRulesPrompt(layout);
+  const prompt =
+    composePrompt(def, config, tools) +
+    (testLine ? `\n${testLine}` : "") +
+    (rules ? `\n\n${rules}` : "");
   return { def: { ...def, prompt, tools }, config, capabilities, prompt };
 }

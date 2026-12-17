@@ -9,6 +9,7 @@
 import { cpSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { runProc } from "../proc.js";
+import { repoDotEnv } from "../env.js";
 import { gateCommand, gateKeys } from "../gates-config.js";
 import { COMMAND_CAP_BYTES, capText, isSecretPath, resolveWithin, toRelative } from "../tools/safety.js";
 import { issueCommands } from "./issues.js";
@@ -99,7 +100,11 @@ function gateSpec(key: string): CommandSpec {
       const root = ctx.repoRoot ?? ctx.root;
       const command = gateCommand(root, key);
       if (!command) return { text: `gate:${key}: no command configured (skipped)`, isError: false };
-      const result = await runProc("sh", ["-c", command], { cwd: ctx.root, timeoutMs: 300_000 });
+      const result = await runProc("sh", ["-c", command], {
+        cwd: ctx.root,
+        timeoutMs: 300_000,
+        env: repoDotEnv(ctx.root, ctx.repoRoot ?? ctx.root),
+      });
       const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
       return { text: output || "(no output)", isError: result.code !== 0 };
     },

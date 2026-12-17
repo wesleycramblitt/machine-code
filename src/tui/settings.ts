@@ -178,6 +178,7 @@ export function buildSettings(
     { id: "path.scripts", section: "paths", label: "Repo scripts", value: `${layout.repoRoot}/scripts`, file: `${layout.repoRoot}/scripts`, editable: false },
     { id: "path.gates", section: "paths", label: "Gates config", value: `${layout.repoDir}/gates.toml`, file: `${layout.repoDir}/gates.toml`, editable: true },
     { id: "path.scriptTrust", section: "paths", label: "Script trust", value: `${layout.repoDir}/allowed_scripts.toml`, file: `${layout.repoDir}/allowed_scripts.toml`, editable: true },
+    { id: "path.rules", section: "paths", label: "Repo rules", value: `${layout.repoDir}/RULES.md`, file: `${layout.repoDir}/RULES.md`, editable: true },
     { id: "path.spend", section: "paths", label: "Spend ledger", value: `${layout.home}/spend.jsonl`, file: `${layout.home}/spend.jsonl`, editable: false },
   );
 
