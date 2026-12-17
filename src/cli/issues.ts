@@ -1,8 +1,8 @@
 /**
- * machine_code — issues CLI (create, move, list, build, batch, approve, delete).
+ * machine_code — issues CLI (create, move, list, build, approve, delete).
  *
  * The issue file is the contract: its prompt is the objective and its
- * `verify` list is the gate set. There are no packet files.
+ * `acceptance` list is the gate set. There are no packet files.
  */
 import { spawn } from "node:child_process";
 import { layout } from "../paths.js";
@@ -144,7 +144,6 @@ export async function cmdIssue(argv: string[]): Promise<number> {
       ...(flags.get("files") ? { files: flags.get("files")!.split(",").map((e) => e.trim()).filter(Boolean) } : {}),
       ...(flags.get("tags") ? { tags: flags.get("tags")!.split(",").map((e) => e.trim()) } : {}),
       ...(flags.get("acceptance") ? { acceptance: flags.get("acceptance")!.split(",").map((e) => e.trim()).filter(Boolean) } : {}),
-      ...(flags.get("verify") ? { verify: flags.get("verify")!.split(",").map((e) => e.trim()).filter(Boolean) } : {}),
       review: reviewFlag as "none" | "human",
     });
     process.stdout.write(`created ${issue.rel}\n`);
@@ -253,7 +252,7 @@ export async function cmdIssue(argv: string[]): Promise<number> {
   if (!issue) fail(`no issue ${showSlug ?? "(none)"} (run \`machine_code issue list\`)`);
   process.stdout.write(
     `${issue.rel}\npriority ${issue.priority} · review ${issue.review}` +
-      `${issue.verify.length ? ` · verify ${issue.verify.join(", ")}` : ""}\n\n${issue.prompt}\n`,
+      `${issue.acceptance.length ? ` · gates ${issue.acceptance.join(", ")}` : ""}\n\n${issue.prompt}\n`,
   );
   return 0;
 }

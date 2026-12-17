@@ -16,7 +16,7 @@
  *
  * An issue file is plain markdown whose text IS the prompt — nothing else is
  * required. Optional `key: value` header lines at the very top set metadata
- * (`priority`, `review`, `tags`, `depends`, `acceptance`, `verify`,
+ * (`priority`, `review`, `tags`, `depends`, `acceptance`,
  * `verification`), followed by a blank line:
  *
  *   priority: high
@@ -34,9 +34,8 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync } from "node:fs";
 import { randomBytes, createHash } from "node:crypto";
 import { join, relative, resolve, sep } from "node:path";
-import { parse } from "smol-toml";
 import { hasGate } from "../gates-config.js";
-import { scheduleCommit } from "../meta-repo.js";
+import { ensureParentIgnore, scheduleCommit } from "../meta-repo.js";
 import type { Layout } from "../paths.js";
 import { slugify } from "./slug.js";
 
@@ -88,29 +87,11 @@ export const CURATION_GATES: readonly string[] = [
   "reference:verify",
 ];
 
-/** Gates that no longer exist. `research:verify` became `issue-curation:verify`
- * when the role was renamed; stored issues keep working without a migration. */
-const LEGACY_GATES: Record<string, string> = {
-  "research:verify": "issue-curation:verify",
-  // Gates now come from .machine_code/gates.toml. Stored issues still carry
-  // the old script:/make: names; normalize them on read.
-  "script:build": "gate:build",
-  "script:test": "gate:test",
-  "make:build": "gate:build",
-  "make:test": "gate:test",
-};
-
-export function normalizeGate(gate: string): string {
-  return LEGACY_GATES[gate] ?? gate;
-}
-
-/** Retired names must also be rewritten when gates are read back from an
- * issue file. `research:verify` was retired but old idea files still carry
- * it, so leaving it unnormalized makes those runs block forever on an
- * unknown command. */
+/** Trim gate names; nothing is renamed — the names in an issue are the
+ * commands the runner dispatches. */
 export function normalizeAcceptance(gates: readonly string[]): string[] {
   return gates
-    .map((gate) => normalizeGate(gate.trim()))
+    .map((gate) => gate.trim())
     .filter((gate) => gate.length > 0);
 }
 
@@ -189,19 +170,19 @@ export const ISSUE_STATUS_LABELS: Record<DisplayStatus, string> = {
 
 export type ReviewMode = "none" | "human";
 
-/** Stable short id for an issue. New issues get random bytes; legacy issues
- * get a deterministic id derived from kind+slug so their branch name never
- * changes between reads. */
+/** Stable short id for an issue. New issues get random bytes; an issue
+ * written by hand without an id gets a deterministic one derived from
+ * kind+slug, so its branch name never changes between reads. */
 export function newIssueId(): string {
   return randomBytes(3).toString("hex");
 }
 
 export function issueId(kind: IssueKind, slug: string, existing?: string): string {
   if (existing && /^[a-z0-9]{4,12}$/i.test(existing)) return existing.toLowerCase();
-  return legacyIssueId(kind, slug);
+  return derivedIssueId(kind, slug);
 }
 
-export function legacyIssueId(kind: IssueKind, slug: string): string {
+export function derivedIssueId(kind: IssueKind, slug: string): string {
   return createHash("sha1").update(`${kind}:${slug}`).digest("hex").slice(0, 6);
 }
 
@@ -247,8 +228,6 @@ export interface Issue {
   verification: "direct" | "verified";
   /** Named gate commands; empty means the runner's defaults. */
   acceptance: string[];
-  /** Legacy alias for acceptance. */
-  verify: string[];
   /** Post-merge scripts (`script:<name> [argv…]` entries): work that
    * must always run after this issue's changes land on main, executed
    * runner-owned in declaration order. Empty unless declared. */
@@ -316,7 +295,7 @@ export function safeIssuePath(layout: Layout, rel: string): string | null {
 
 /** Metadata keys allowed in the condensed `key: value` header. Anything else
  * (e.g. `Fix: the parser`) is body text, so a bare prompt never misparses. */
-const META_KEYS = new Set(["id", "branch", "commit", "priority", "review", "tags", "keywords", "references", "depends", "files", "acceptance", "verify", "verification", "post"]);
+const META_KEYS = new Set(["id", "branch", "commit", "priority", "review", "tags", "keywords", "references", "depends", "files", "acceptance", "verification", "post"]);
 
 function stripQuotes(value: string): string {
   if (value.length >= 2) {
@@ -346,17 +325,6 @@ export function parseExternalDep(dep: string): { mount: string; slug: string } |
 }
 
 export function parseIssueFile(text: string): { front: Record<string, unknown>; body: string } {
-  // Legacy `---` TOML front-matter: still reads, never written.
-  const legacy = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(text);
-  if (legacy) {
-    let front: Record<string, unknown> = {};
-    try {
-      front = parse(legacy[1] ?? "") as Record<string, unknown>;
-    } catch {
-      front = {};
-    }
-    return { front, body: (legacy[2] ?? "").trim() };
-  }
   // Condensed header: leading `key: value` lines for known keys, then the
   // body. No header, no blank line, no heading required.
   const lines = text.split("\n");
@@ -418,8 +386,6 @@ function toReview(value: unknown): ReviewMode {
 function toAcceptance(front: Record<string, unknown>): string[] {
   if (typeof front.acceptance === "string") return normalizeAcceptance(front.acceptance.split(","));
   if (Array.isArray(front.acceptance)) return normalizeAcceptance(front.acceptance);
-  if (typeof front.verify === "string") return normalizeAcceptance(front.verify.split(","));
-  if (Array.isArray(front.verify)) return normalizeAcceptance(front.verify);
   return [];
 }
 
@@ -513,9 +479,6 @@ function serializeIssueFile(front: Record<string, unknown>, body: string): strin
   } else if (typeof front.references === "string" && front.references.trim()) {
     lines.push(`references: ${front.references.trim()}`);
   }
-  // `verify` is the legacy alias for `acceptance`; normalize on write unless
-  // `acceptance` is already set.
-  if (!list(front.acceptance) && list(front.verify)) lines.push(`acceptance: ${list(front.verify)}`);
   const text = body.trim();
   return lines.length > 0 ? `${lines.join("\n")}\n\n${text}\n` : `${text}\n`;
 }
@@ -585,7 +548,7 @@ export function readIssueUnder(root: string, kind: IssueKind, status: IssueStatu
     path: abs,
     rel: `${ISSUES_DIR}/${kind}/${status === "needs-research" ? "" : status === "researched" ? `${RESEARCHED_DIR}/` : `${status}/`}${slug}.md`.replace("//", "/"),
     priority: typeof front.priority === "string" ? front.priority : "medium",
-    // The body is the prompt. `front.prompt` only exists in legacy `---` TOML
+    // The body is the prompt.
     // files, where the body is just a title.
     prompt: typeof front.prompt === "string" && front.prompt.trim() ? front.prompt : body,
     body,
@@ -624,7 +587,6 @@ export function readIssueUnder(root: string, kind: IssueKind, status: IssueStatu
           : [],
     review: toReview(front.review),
     verification: front.verification === "verified" ? "verified" : "direct",
-    verify: toAcceptance(front),
     acceptance: toAcceptance(front),
     post: toPost(front),
     title: titleOf(slug, body),
@@ -697,36 +659,12 @@ export interface NewIssueInput {
   review?: ReviewMode;
   verification?: "direct" | "verified";
   acceptance?: string[];
-  verify?: string[];
   /** Post-merge script entries (`script:<name> [argv…]`). */
   post?: string[];
   keywords?: string[];
   /** Exact central-store citations linked into any run created from this issue. */
   references?: string[];
   body?: string;
-}
-
-/** The parent repo must ignore .machine_code/ entirely: issues and config
- * belong to the nested repo's history, and local state must never enter the
- * parent's. Auto-append the rule once, then proceed. */
-export function ensureMachineCodeIgnored(repoRoot: string): void {
-  const file = join(repoRoot, ".gitignore");
-  let text = "";
-  try {
-    if (existsSync(file)) text = readFileSync(file, "utf8");
-  } catch {
-    text = "";
-  }
-  const has = text.split("\n").some((line) => {
-    const t = line.trim();
-    return t === ".machine_code/" || t === ".machine_code" || t === "/.machine_code/" || t === "/.machine_code";
-  });
-  if (has) return;
-  try {
-    writeFileSync(file, `${text.replace(/\n*$/, "\n")}.machine_code/\n`, "utf8");
-  } catch {
-    // Best-effort; a missing rule does not block issue creation.
-  }
 }
 
 /**
@@ -747,7 +685,7 @@ export function writeIssue(
     // .gitignore and never commit into this repo's nested repo.
     return writeIssueAt(root, input, { commit: false });
   }
-  ensureMachineCodeIgnored(layout.repoRoot);
+  ensureParentIgnore(layout.repoRoot);
   return writeIssueAt(root, input);
 }
 
@@ -789,11 +727,7 @@ export function writeIssueAt(
   // issue-curation:verify to confirm the run produced at least one
   // artifact; references run reference:verify against the central store.
   const requested = normalizeAcceptance(
-    input.acceptance && input.acceptance.length > 0
-      ? input.acceptance
-      : input.verify && input.verify.length > 0
-        ? input.verify
-        : [],
+    input.acceptance ?? [],
   );
   const badGates = gateErrors(input.kind, requested);
   if (badGates.length > 0) throw new Error(badGates[0]!);
@@ -868,13 +802,7 @@ export function updateIssueReview(layout: Layout, slug: string, review: ReviewMo
   if (!issue) return null;
   const text = readFileSync(issue.path, "utf8");
   const { front, body } = parseIssueFile(text);
-  // Migrate legacy files: their prompt lives in `front.prompt` while the body
-  // is just a title. Fold the prompt back under the title once.
-  let nextBody = body;
-  if (typeof front.prompt === "string" && front.prompt.trim() && !nextBody.includes(front.prompt.trim())) {
-    nextBody = nextBody ? `${nextBody}\n\n${front.prompt.trim()}` : front.prompt.trim();
-  }
-  delete front.prompt;
+  const nextBody = body;
   front.review = review;
   writeFileSync(issue.path, serializeIssueFile(front, nextBody), "utf8");
   commitIssuePath(layout.repoRoot, issue.path, `Review ${slug} → ${review}`);
@@ -963,7 +891,6 @@ function updateIssueContentsUnder(
             : [];
     if (kept.length > 0) front.acceptance = kept;
     else delete front.acceptance;
-    delete front.verify;
   }
   if (patch.post !== undefined) {
     const next = patch.post

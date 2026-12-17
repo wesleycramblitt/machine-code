@@ -22,6 +22,7 @@ import {
 import { withCursor } from "../../edit.js";
 import { layout } from "../../../paths.js";
 import { ENGINEER_WORK_STATUSES, findIssue, listIssues, singleLine } from "../../../plan/issues.js";
+import { agentDef } from "../../../agents.js";
 import { resolveAgent } from "../../../agents/config.js";
 import { roleSkillPresets } from "../../../agents.js";
 import { defaultSkillsFor, resolveSkillMode, skillMetas, type SkillMode } from "../../../context/references.js";
@@ -75,7 +76,9 @@ export function renderComposer(props: ComposerProps): ComposerFrame {
   footerMapTokens = props.mapTokens(repoRoot);
   footerBandTone = theme.bodyBg;
     const ctx = preview.context;
-  const ap: any = preview.policy;
+  // Effective agent definition for the role being configured: floors and the
+  // output estimate come from the shipped agent data, not a repo policy file.
+  const ap: any = agentDef(layout(repoRoot), run.agent);
   const newRunIssue = run.item ? findIssue(layout(repoRoot), run.item) : undefined;
   const displayAgent = run.agent ? `${run.agent[0]!.toUpperCase()}${run.agent.slice(1)}` : run.agent;
   const resolvedAgent = resolveAgent(layout(repoRoot), run.agent, {
@@ -557,7 +560,7 @@ export function renderComposer(props: ComposerProps): ComposerFrame {
     0,
   );
   const contextTokens = Math.max(0, totalTokens - excludedTokens) + tokensForChars(ctx.promptChars);
-  const previewPolicy: any = preview.policy;
+  const previewPolicy: any = ap;
   const modelChars = preview.model && previewPolicy
     ? contextBudget(
         preview.model.context,

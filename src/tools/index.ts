@@ -32,7 +32,7 @@ import { askTool, type AskContext } from "./ask.js";
 import { skillTool, type SkillToolContext } from "./skill.js";
 import { contextTool } from "./context.js";
 import { inspectTool } from "./inspect.js";
-import { EXTERNAL_DIR, getExternalMounts, mountPathFor, parseMountPath } from "../external/env.js";
+import { getExternalMounts, mountPathFor, parseMountPath } from "../external/env.js";
 import { finishTool, FinishParams, type FinishContext } from "./finish.js";
 import { renderModuleGraph } from "../map/modules.js";
 import { languageForPath, serverForLanguage } from "../lsp/servers.js";
@@ -2241,12 +2241,6 @@ function globMatchers(pattern: string): RegExp[] {
   return expandGlobBraces(pattern).map((entry) => globToRegExp(entry));
 }
 
-/** True for the repo's descriptor directory, in the worktree or the main
- * checkout. `glob {path:"external", pattern:"<mount>/**"}` is a natural way to
- * ask for a mount and must not silently search only the descriptors. */
-function isExternalDir(scope: string, worktree: string, repoRoot: string): boolean {
-  return scope === join(worktree, EXTERNAL_DIR) || scope === join(repoRoot, EXTERNAL_DIR);
-}
 
 interface GlobScope {
   scope: string;
@@ -2297,21 +2291,6 @@ function globScope(ctx: ToolContext, requestedPath: string, requestedPattern: st
     };
   }
   const scope = requestedPath ? resolveWithin(ctx.root, requestedPath) : ctx.root;
-  if (isExternalDir(scope, ctx.root, repoRoot)) {
-    const first = /^([A-Za-z0-9-]+)\/(.+)$/.exec(requestedPattern);
-    const mount = first
-      ? getExternalMounts(repoRoot).mounts.find((m) => m.name === first[1] && m.isFolder)
-      : undefined;
-    if (first && mount) {
-      const label = `external/${first[1]}`;
-      return {
-        scope: mount.source,
-        pattern: `${label}/${first[2]}`,
-        display: (file) => `${label}/${file}`,
-        mount: true,
-      };
-    }
-  }
   return {
     scope,
     pattern: requestedPattern,

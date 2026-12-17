@@ -127,8 +127,9 @@ describe("inspect external mounts", () => {
     try {
       const source = join(main, "mounted-file.txt");
       writeFileSync(source, "mounted body\n", "utf8");
+      mkdirSync(join(main, ".machine_code"), { recursive: true });
       writeFileSync(
-        join(main, "mounts.toml"),
+        join(main, ".machine_code", "mounts.toml"),
         `[[mount]]\nname = "mount"\nsource = "${source}"\ndescription = "test"\n`,
         "utf8",
       );

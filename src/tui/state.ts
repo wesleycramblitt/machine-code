@@ -12,7 +12,7 @@ import type { RunSummary } from "../state/runs.js";
 import type { ChangeSummary } from "../report/run.js";
 import type { CatalogueDocument, CatalogueRow } from "../catalogue/types.js";
 import type { AvailabilityState } from "../availability.js";
-import type { MachineConfig, Policy } from "../config.js";
+import type { MachineConfig } from "../config.js";
 import type { ContextPreview } from "../context/preview.js";
 import type { IssueBranchState } from "../tasks/issue.js";
 import type { SkillMode } from "../context/references.js";
@@ -215,7 +215,6 @@ export interface TuiState {
     key: string;
     at: number;
     context: ContextPreview;
-    policy?: Policy;
     machine?: MachineConfig;
     catalogue: CatalogueDocument | null;
     configured: Set<string>;

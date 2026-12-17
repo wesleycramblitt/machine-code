@@ -2,7 +2,8 @@
  * machine_code — layout paths.
  *
  * Machine state: ~/.machine_code/ (MACHINE_CODE_HOME overrides).
- * Repo policy: .machine_code/ (committed). Generated/local: .machine_code/local/ (gitignored).
+ * Repo config: .machine_code/ (its own git repo). Generated/local state:
+ * .machine_code/local/ (ignored by that repo).
  */
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -22,8 +23,6 @@ export interface Layout {
   repoDir: string;
   /** Gitignored local state dir. */
   localDir: string;
-  /** Repo policy.toml. */
-  policyFile: string;
   /** Per-run directories. */
   runsDir: string;
 }
@@ -40,7 +39,6 @@ export function layout(repoRoot: string = process.cwd()): Layout {
     repoRoot,
     repoDir,
     localDir,
-    policyFile: join(repoDir, "policy.toml"),
     runsDir: join(localDir, "runs"),
   };
 }

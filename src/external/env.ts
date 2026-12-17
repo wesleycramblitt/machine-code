@@ -20,13 +20,12 @@
  * to the machine layer; machine config reads only the machine `.env`. Shell
  * exports win in both.
  *
- * Precedence is legacy `external/` descriptors < repo `mounts.toml` < machine
- * `mounts.toml`. A mount whose source is missing, unreadable, or depends on
- * an unset variable is skipped with a short warning.
+ * Precedence is repo `mounts.toml` < machine `mounts.toml`. A mount whose
+ * source is missing, unreadable, or depends on an unset variable is skipped
+ * with a short warning.
  *
  * Repo-relative sources are the portable form: the workbench and its sibling
- * repos keep the same relative layout on every clone. Legacy `external/` is
- * still read (deprecated) so repos can migrate at their own pace.
+ * repos keep the same relative layout on every clone.
  *
  * Mounted bodies are readonly, never repository files, so the context
  * assembler inlines them rather than referencing the symbol map. A file source
@@ -34,14 +33,14 @@
  * that carries `.machine_code/` may also receive remotely authored issues; the
  * mount itself is readonly either way.
  */
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { homedir } from "node:os";
 import { parse as parseToml } from "smol-toml";
 import { envValue, loadEnvFiles, machineHome, type EnvScope } from "../env.js";
 
 export interface ExternalMount {
-  /** Mount name, from the config `name` key (legacy: the file name). */
+  /** Mount name, from the config `name` key. */
   name: string;
   /** One line the agent can read (optional). */
   description?: string;
@@ -60,7 +59,7 @@ export interface ExternalMount {
    * remote issue authoring, not the readonly mount itself. */
   machineCodePresent?: boolean;
   /** Which declaration won for this name. */
-  origin?: "legacy" | "repo" | "machine";
+  origin?: "repo" | "machine";
 }
 
 export interface ExternalScanResult {
@@ -77,15 +76,10 @@ interface RawMount {
 
 const NAME_RE = /^[A-Za-z0-9-]+$/;
 /** Mounts live in the nested repo, so they travel with the project's config
- * rather than the parent repo. The old repo-root file is still read once so a
- * half-migrated repo keeps working. */
+ * rather than the parent repo. */
 const REPO_CONFIG = join(".machine_code", "mounts.toml");
-const LEGACY_REPO_CONFIG = "mounts.toml";
 const REPO_CONFIG_LABEL = ".machine_code/mounts.toml";
 const MACHINE_CONFIG_LABEL = "machine mounts.toml";
-
-/** Deprecated descriptor directory, kept only so existing repos keep working. */
-export const EXTERNAL_DIR = "external";
 
 /**
  * Find the git dir for a repo root. A normal repo has `<root>/.git/`; a
@@ -132,7 +126,7 @@ function readRemoteUrl(configPath: string | undefined): string | undefined {
   return undefined;
 }
 
-/** `source: <path>` line in a legacy descriptor. */
+/** Single `key: value` line from a TOML-adjacent config. */
 function parseLine(content: string, key: "source" | "name" | "description"): string | undefined {
   const prefix = `${key}:`;
   for (const raw of content.split("\n")) {
@@ -266,48 +260,6 @@ function readTomlMounts(file: string, label: string, warnings: string[]): RawMou
   return entries;
 }
 
-/** Read the deprecated `external/*.md` descriptors. */
-function readLegacyMounts(repoRoot: string, warnings: string[]): RawMount[] {
-  const dir = join(repoRoot, EXTERNAL_DIR);
-  let entries: string[];
-  try {
-    if (!existsSync(dir) || !statSync(dir).isDirectory()) return [];
-    entries = readdirSync(dir);
-  } catch {
-    return [];
-  }
-  const mounts: RawMount[] = [];
-  for (const file of entries.sort()) {
-    if (!/\.(md|txt)$/.test(file)) continue;
-    const label = `${EXTERNAL_DIR}/${file}`;
-    const name = file.replace(/\.(md|txt)$/, "");
-    if (!NAME_RE.test(name)) {
-      warnings.push(`${label}: bad mount name`);
-      continue;
-    }
-    let content: string;
-    try {
-      const path = join(dir, file);
-      if (!statSync(path).isFile()) continue;
-      content = readFileSync(path, "utf8");
-    } catch {
-      warnings.push(`${label}: unreadable`);
-      continue;
-    }
-    const source = parseLine(content, "source");
-    if (!source) {
-      warnings.push(`${label}: missing source`);
-      continue;
-    }
-    const description = cleanScalar(parseLine(content, "description") ?? "");
-    mounts.push({ name, source, ...(description ? { description } : {}) });
-  }
-  if (mounts.length > 0) {
-    warnings.push(`${EXTERNAL_DIR}/: deprecated, use ${REPO_CONFIG}`);
-  }
-  return mounts;
-}
-
 /** Resolve one declared mount to an existing file or folder. */
 function materialize(
   raw: RawMount,
@@ -365,7 +317,7 @@ function materialize(
 
 /**
  * Load every mount declaration and union them:
- * legacy `external/` < repo `mounts.toml` < machine `mounts.toml`.
+ * repo `mounts.toml` < machine `mounts.toml`.
  * A later layer wins by name; duplicates inside one layer are skipped after
  * the first. Invalid entries never displace a valid lower-precedence one.
  */
@@ -377,28 +329,17 @@ export function getExternalMounts(repoRoot: string): ExternalScanResult {
   }
   const warnings: string[] = [];
   const repoConfig = join(repoRoot, REPO_CONFIG);
-  const legacyRepoConfig = join(repoRoot, LEGACY_REPO_CONFIG);
-  const usingLegacyRepoConfig = !existsSync(repoConfig) && existsSync(legacyRepoConfig);
-  // Once a repo has a tracked config, legacy descriptors are ignored rather
-  // than merged: a half-migrated repo must not silently keep two sources, and
-  // vendored `external/` trees can contain unrelated markdown.
-  const legacy = existsSync(repoConfig) || usingLegacyRepoConfig ? [] : readLegacyMounts(repoRoot, warnings);
   const layers: Array<{
     origin: ExternalMount["origin"];
     scope: EnvScope;
     label: string;
     entries: RawMount[];
   }> = [
-    { origin: "legacy", scope: "repo", label: EXTERNAL_DIR, entries: legacy },
     {
       origin: "repo",
       scope: "repo",
-      label: usingLegacyRepoConfig ? LEGACY_REPO_CONFIG : REPO_CONFIG_LABEL,
-      entries: readTomlMounts(
-        usingLegacyRepoConfig ? legacyRepoConfig : repoConfig,
-        usingLegacyRepoConfig ? LEGACY_REPO_CONFIG : REPO_CONFIG_LABEL,
-        warnings,
-      ),
+      label: REPO_CONFIG_LABEL,
+      entries: readTomlMounts(repoConfig, REPO_CONFIG_LABEL, warnings),
     },
     {
       origin: "machine",

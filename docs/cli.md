@@ -56,7 +56,7 @@ The most common keys:
 `machine_code providers` lists which key supplies each configured provider,
 without printing values. `machine_code policy` shows the effective model
 selection floors and weights; `machine_code policy edit` opens your
-`~/.machine_code/config.toml`, and `--repo` edits `.machine_code/policy.toml`.
+`~/.machine_code/config.toml`.
 
 Selection tiers live in `~/.machine_code/config.toml`:
 

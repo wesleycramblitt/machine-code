@@ -50,7 +50,7 @@ export function parseArtifactReferences(body: string): ArtifactReferences {
     const raw = JSON.parse(match[1]!.trim()) as Record<string, unknown>;
     return {
       files: strings(raw.files),
-      docs: strings(raw.docs ?? raw.knowledge),
+      docs: strings(raw.docs),
       references: strings(raw.references ?? raw.reference),
       skills: strings(raw.skills),
       tools: strings(raw.tools),

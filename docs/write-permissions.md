@@ -39,7 +39,7 @@ target).
 
 1. **Shipped agent defaults** — `data/agents/<name>.toml`
 2. **Machine overrides** — `~/.machine_code/data/agents/<name>.toml`
-3. **Repo policy overrides** — `.machine_code/agents/<name>.md` (prompt only,
+3. **Repo prompt overrides** — `.machine_code/agents/<name>.md` (prompt only,
    not config fields)
 
 The agent TOML file from a higher-priority source replaces the lower one

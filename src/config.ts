@@ -10,7 +10,6 @@ import { existsSync, readFileSync } from "node:fs";
 import { parse } from "smol-toml";
 import type { Layout } from "./paths.js";
 import { AGENT_NAMES } from "./agents.js";
-import { loadTomlData } from "./data.js";
 
 export interface PriceCaps {
   /** $ per 1M input tokens. */
@@ -356,33 +355,6 @@ export function loadMachineConfig(layout: Layout): MachineConfig {
 }
 
 export { AGENT_NAMES };
-
-/**
- * Minimal policy stub for CLI commands that display model selection settings.
- * Returns per-agent thresholds from the shipped agent definitions, with no
- * filesystem overrides. For real selection, selectFor() reads from agentDef
- * directly.
- *
- * NOTE: this ignores `.machine_code/policy.toml` entirely, even though `init`
- * writes that file and `machine_code policy edit --repo` opens it. Either the
- * loader comes back or the file and its UI go away; today the file has no
- * effect.
- */
-export interface Policy {
-  agents: Record<string, AgentPolicy>;
-}
-
-export const DEFAULT_AGENT_POLICY: AgentPolicy = {
-  minContext: 0,
-  expectedOutputTokens: 0,
-  minCapability: 0,
-  minFit: 0,
-  toolCall: false,
-};
-
-export function loadPolicy(_layout: Layout): Policy {
-  return { agents: {} as Record<string, AgentPolicy> };
-}
 
 /**
  * Effective output-token ceiling for an agent: agent override wins over the

@@ -3,9 +3,9 @@
  *
  * `scripts/` is the command surface. A top-level script named `build.sh`
  * becomes `script:build`; any custom name is `script:<name>`. The first
- * comment line is the description. Discovery also covers the legacy
- * `.machine_code/scripts` tree and anything granted Trust by
- * `allowed_scripts.toml` (a path anywhere on disk, or a named inline command).
+ * comment line is the description. Discovery also covers anything granted
+ * Trust by `allowed_scripts.toml` (a path anywhere on disk, or a named inline
+ * command).
  *
  * Scripts are untrusted by default. A script runs only when it is listed in
  * `.machine_code/allowed_scripts.toml` (Trust) or allowed for one run
@@ -24,7 +24,7 @@
  *
  * Acceptance gates are NOT scripts: they are the `gate:build`/`gate:test`
  * commands backed by gates.toml in the nested repo, normalized from
- * legacy `script:build`/`script:test` acceptance names. Scripts are the
+ * acceptance commands. Scripts are the
  * runnable surface — from the engineer's side, ways to do the job
  * faster: streamlined builds and code/asset generation in one call,
  * including creating a reusable script for a process likely to repeat;
@@ -322,9 +322,9 @@ function ambiguousSpec(name: string, candidates: Candidate[]): CommandSpec {
   };
 }
 
-/** Discover repo-root scripts first, then legacy `.machine_code/scripts`,
- * then entries granted Trust by `allowed_scripts.toml` (which may point
- * anywhere on disk or define an inline command). `root` must be the
+/** Discover repo-root scripts, then entries granted Trust by
+ * `allowed_scripts.toml` (which may point anywhere on disk or define an
+ * inline command). `root` must be the
  * repository HEAD root, never a run worktree: trust and blob identity are
  * always judged against the committed tree. */
 export function scriptCommands(root: string): Map<string, CommandSpec> {
@@ -335,10 +335,6 @@ export function scriptCommands(root: string): Map<string, CommandSpec> {
     byName.set(candidate.name, list);
   };
   for (const candidate of discoverDir(root, "scripts")) add(candidate);
-  for (const candidate of discoverDir(root, join(".machine_code", "scripts"))) {
-    // Repo-root scripts win; the legacy tree fills only missing names.
-    if (!byName.has(candidate.name)) add(candidate);
-  }
   for (const entry of readScriptsConfig(root).entries) {
     const external = entry.path ? resolveScriptPath(root, entry.path) : "";
     if (entry.command) {

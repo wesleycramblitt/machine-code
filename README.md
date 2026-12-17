@@ -6,7 +6,7 @@ A simple, Linux-first coding-agent tool.
 > For example:
 >
 > ```bash
-> machine_code run --agent research "summarize README.md"   # one-off question
+> machine_code run --agent architect "summarize README.md"   # one-off question
 > machine_code issue run <idea-slug>                         # idea → issues
 > machine_code build <slug>                                  # engineer one issue
 > machine_code show <run-id> --changes                       # inspect a run
@@ -35,9 +35,9 @@ non-symlink already named `machine_code`. The equivalent npm form is
 ## Usage
 ```
 # read-only question
-node dist/cli.js run --agent research "summarize README.md"
+node dist/cli.js run --agent architect "summarize README.md"
 
-# research: turn one idea into features/bugs
+# architect: turn one idea into features/bugs
 node dist/cli.js issue run <idea-slug>
 
 # engineer one issue in an isolated mc/<slug> worktree
@@ -47,7 +47,7 @@ node dist/cli.js build <slug>
 node dist/cli.js approve <slug>
 
 # agent configuration (preset + explicit overrides)
-node dist/cli.js run --agent research --ambiguity strict "scope the thermal model work"
+node dist/cli.js run --agent architect --ambiguity strict "scope the thermal model work"
 
 # follow-ups, pause/fork, resume after a crash
 node dist/cli.js respond <run-id> "use leapfrog"
@@ -57,16 +57,15 @@ node dist/cli.js resume <run-id>
 
 # issues: one YAML file per idea/feature/bug, status = directory
 node dist/cli.js issue list
-node dist/cli.js issue create features <slug> "do the thing" --verify script:build
+node dist/cli.js issue create features <slug> "do the thing" --acceptance gate:build
 node dist/cli.js issue <slug>              # show the issue
 node dist/cli.js approve <slug>            # merge mc/<slug> into main
 
 # model selection: catalogue, hard floors, role weighting, dry-run
 node dist/cli.js models --min-cap 7.3 --axes
-node dist/cli.js models --agent build
+node dist/cli.js models --agent engineer
 node dist/cli.js policy                      # effective floors/weights + files
 node dist/cli.js policy edit                 # edit ~/.machine_code/config.toml
-node dist/cli.js policy edit --repo          # edit .machine_code/policy.toml
 node dist/cli.js catalogue refresh           # after adding provider keys
 node dist/cli.js catalogue snapshot          # update committed data/models + data/offers
 
@@ -87,8 +86,8 @@ each configured provider, without printing values.
 
 Selection is per call and multi-dimensional: each catalogue row carries
 `reasoning`, `code`, `agentic`, and `general` scores. Role weights live in
-`data/agents/<role>.toml`; `.machine_code/policy.toml` sets a role-weighted
-`min_fit`, explicit per-axis floors, and can override weights. The selector
+`data/agents/<role>.toml`, including the role-weighted `min_fit`, per-axis
+floors, and weights. The selector
 hard-filters, then trades weighted capability against cost, speed, and context
 headroom. Rows whose scores are metadata-only priors carry a confidence
 penalty, so they stay eligible (especially in the free tier) but do not outrank
@@ -187,7 +186,7 @@ port, refresh once and the local chat models appear beside remote models:
 ```bash
 node dist/cli.js catalogue refresh
 node dist/cli.js models --provider ollama
-node dist/cli.js run --agent research --provider ollama \
+node dist/cli.js run --agent architect --provider ollama \
   --model ollama/qwen3.5:9b "summarize the README"
 ```
 
@@ -211,8 +210,8 @@ canonical model; offers carry pricing, free status, and differing
 context/max-output limits. `kind`/`coding` marks chat models versus
 image/video/audio/guard models, which the selector rejects as coding
 candidates. Minimums are layered in `~/.machine_code/config.toml` and
-`.machine_code/policy.toml`; see `machine_code policy [role]` and
-`machine_code policy edit`.
+the shipped agent data; see `machine_code policy [role]` and
+`machine_code policy edit` for the machine config.
 
 ### Runs pages and modes
 
@@ -552,8 +551,7 @@ machine entry wins on a name collision. A mounted repo that also has a
 `.machine_code/` tree allows remote issue authoring; the mount itself does not
 require one. Mounted files are read as `external/<name>/<path>` or by their
 absolute source path. The **External** composer subtab lists those mounts;
-press `space` to include one in the run. The old `external/*.md` descriptor
-directory is still read as a deprecated fallback.
+press `space` to include one in the run.
 
 ### Model availability
 
@@ -637,7 +635,7 @@ note scoring: the model
 reads, searches, or expands a symbol when it needs more. Context is assembled
 in priority order and capped by `[context] max_chars` (default 64000 chars,
 about 16k tokens): a 1M-token model does not get a 1M-token prompt. Raise it in
-`~/.machine_code/config.toml` or the repo policy to use more. A single
+`~/.machine_code/config.toml` to use more. A single
 oversized tool result is truncated to 24k chars in the prompt (the run
 transcript keeps the full text). If the prompt exceeds the budget, the run
 records a warning and names the omitted or truncated sources; the pre-run

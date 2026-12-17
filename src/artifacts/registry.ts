@@ -146,7 +146,6 @@ export function listArtifacts(layout: Layout): ArtifactDef[] {
   }
   const repoDirs = [
     join(layout.repoDir, "tools"),
-    join(layout.repoDir, "scripts"),
     join(layout.repoRoot, "scripts"),
   ];
   for (const dir of repoDirs) {

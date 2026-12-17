@@ -477,7 +477,6 @@ export async function runTui(): Promise<void> {
     const repoLayout = layout(summary.repoRoot);
     const candidate = normalizeAgentName(summary.agent);
     const agent = AGENT_NAMES.includes(candidate) ? candidate : "architect";
-    const policy = agentDefFor(summary.repoRoot);
     const machine = (() => {
       try { return loadMachineConfig(repoLayout); } catch { return undefined; }
     })();
@@ -646,7 +645,6 @@ export async function runTui(): Promise<void> {
     estimate?: { inputTokens: number; outputTokens: number };
     error?: string;
     machine?: MachineConfig;
-    policy?: any;
     fileHints: FileHint[];
   } => {
     const newRunLayout = layout(s.newRunRepo);
@@ -717,7 +715,6 @@ export async function runTui(): Promise<void> {
           skillPresets: roleSkillPresets(s.newrun.agent),
           skillOverrides: Object.fromEntries(s.newRunSkillModes),
         }),
-        policy: agentDefFor(s.newRunRepo),
         machine,
         catalogue: loadCatalogue(newRunLayout.catalogueFile),
         configured: new Set(statuses.filter((status) => status.configured).map((status) => status.id)),
@@ -803,7 +800,6 @@ export async function runTui(): Promise<void> {
         context,
         error: reasons ? `${result.error} (${reasons})${pin}` : `${result.error}${pin}`,
         machine,
-        policy: base.policy,
         fileHints: fileHints,
       };
     }
@@ -813,7 +809,6 @@ export async function runTui(): Promise<void> {
       fit: result.candidates.find((candidate) => candidate.key === result.selected.key)?.fit,
       estimate: result.estimate,
       machine,
-      policy: base.policy,
       fileHints: fileHints,
     };
   };
@@ -1231,8 +1226,7 @@ export async function runTui(): Promise<void> {
     if (s.modelSel >= modelRows.length) s.modelSel = Math.max(0, modelRows.length - 1);
     const selectedModel = modelRows[s.modelSel];
 
-    const settingsPolicy = s.page === "settings" ? agentDefFor() : undefined;
-    const settingsRows = s.page === "settings" ? buildSettings(l, settingsMachine, settingsPolicy) : [];
+    const settingsRows = s.page === "settings" ? buildSettings(l, settingsMachine) : [];
     if (s.settingsSel >= settingsRows.length) s.settingsSel = Math.max(0, settingsRows.length - 1);
 
     const chrome = renderHeader({

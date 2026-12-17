@@ -129,7 +129,7 @@ export async function mainWorktreeRoot(repoRoot: string): Promise<string> {
  * by tools, plus the gitignored runtime state directory (which now also
  * holds issues). Git reports an untracked `.machine_code/` as the bare
  * directory, which is also allowed — tracked files under it (e.g. a modified
- * policy.toml) still appear by their own path and block.
+ * config files) still appear by their own path and block.
  */
 export function allowedDirtyPath(path: string): boolean {
   if (path === ".machine_code" || path === ".machine_code/") return true;

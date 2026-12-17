@@ -39,7 +39,7 @@ export function issueToTaskPacket(issue: Issue): TaskPacket {
     goal: issue.prompt.trim() || issue.title || issue.slug,
     context: [],
     constraints: issue.tags.map((tag) => `tag: ${tag}`),
-    acceptance: issue.verify.map((command) => ({ command })),
+    acceptance: issue.acceptance.map((command: string) => ({ command })),
     ...((issue.post ?? []).length > 0
       ? {
           // Tolerant parse: a malformed stored entry must not break gate

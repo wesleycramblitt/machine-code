@@ -10,7 +10,7 @@
 import type { CatalogueRow } from "../../../catalogue/types.js";
 import type { FileHint } from "../../../map/suggest.js";
 
-import type { MachineConfig, Policy } from "../../../config.js";
+import type { MachineConfig } from "../../../config.js";
 import type { ContextPreview } from "../../../context/preview.js";
 import type { SkillMode } from "../../../context/references.js";
 import type { Issue } from "../../../plan/issues.js";
@@ -45,7 +45,6 @@ export interface ComposerPreview {
   fit?: number;
   estimate?: { inputTokens: number; outputTokens: number };
   error?: string;
-  policy?: Policy;
   machine?: MachineConfig;
 }
 

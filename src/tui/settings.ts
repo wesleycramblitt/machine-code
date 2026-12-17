@@ -7,9 +7,7 @@
  */
 import type { Layout } from "../paths.js";
 import type { MachineConfig } from "../config.js";
-import { AGENT_META, AGENT_NAMES, agentDef } from "../agents.js";
-import { CAPABILITY_AXES, DEFAULT_THEME } from "../config.js";
-import { axisWeights } from "../select.js";
+import { DEFAULT_THEME } from "../config.js";
 import { listArtifacts } from "../artifacts/registry.js";
 
 export interface SettingRow {
@@ -31,11 +29,9 @@ function bool(value: boolean | undefined): string {
 export function buildSettings(
   layout: Layout,
   machine: MachineConfig | undefined,
-  policy: any | undefined,
 ): SettingRow[] {
   const rows: SettingRow[] = [];
   const configFile = layout.machineConfig;
-  const policyFile = layout.policyFile;
 
   if (machine) {
     rows.push({
@@ -161,28 +157,6 @@ export function buildSettings(
     });
   }
 
-  if (policy) {
-    for (const name of AGENT_NAMES) {
-      const def = agentDef(layout, name);
-      const weights = axisWeights(name, def);
-      const top = CAPABILITY_AXES.map((axis) => [axis, weights[axis]] as const)
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 3)
-        .map(([axis, value]) => `${axis} ${value.toFixed(2)}`)
-        .join(", ");
-      rows.push({
-        id: `agent.${name}`,
-        section: "agents",
-        label: name,
-        value: `fit≥${def.minFit}  ctx≥${def.minContext}  out≈${def.expectedOutputTokens}`,
-        file: policyFile,
-        detail: `weights ${top} · modes ${(AGENT_META[name]?.modes ?? []).join(", ") || "single"}`,
-        editable: true,
-        choices: ["role policy"],
-      });
-    }
-  }
-
   for (const artifact of listArtifacts(layout)) {
     rows.push({
       id: `artifact.${artifact.name}`,
@@ -199,7 +173,6 @@ export function buildSettings(
     { id: "path.home", section: "paths", label: "Machine home", value: layout.home, file: layout.home, editable: false },
     { id: "path.repo", section: "paths", label: "Repository", value: layout.repoRoot, file: layout.repoRoot, editable: false },
     { id: "path.config", section: "paths", label: "Machine config", value: layout.machineConfig, file: layout.machineConfig, editable: true },
-    { id: "path.policy", section: "paths", label: "Repo policy", value: layout.policyFile, file: layout.policyFile, editable: true },
     { id: "path.catalogue", section: "paths", label: "Catalogue", value: layout.catalogueFile, file: layout.catalogueFile, editable: false },
     { id: "path.tools", section: "paths", label: "Repo tools", value: `${layout.repoDir}/tools`, file: `${layout.repoDir}/tools`, editable: false },
     { id: "path.scripts", section: "paths", label: "Repo scripts", value: `${layout.repoRoot}/scripts`, file: `${layout.repoRoot}/scripts`, editable: false },
@@ -245,6 +218,5 @@ export function buildSettings(
 export function settingsFileFor(layout: Layout, row: SettingRow | undefined): string | null {
   if (!row) return null;
   if (row.file) return row.file;
-  if (row.section === "agents") return layout.policyFile;
   return layout.machineConfig;
 }

@@ -151,7 +151,6 @@ export interface RunLoopInput {
   tier2?: import("./config.js").SelectionTier;
   /** Layout + full policy: enable the task tool (delegation). */
   layout?: Layout;
-  fullPolicy?: import("./config.js").Policy;
   /** The resolved agent config for this run (snapshot for children). */
   agentConfig?: AgentConfig;
   /** The resolved capability list for this run. */
@@ -1660,11 +1659,11 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
       },
       prepareRequest: async ({ context }) => {
         const renderFor = async (row: CatalogueRow | null) => {
-          const agentPolicy = input.fullPolicy?.agents?.[input.agent.name];
+          const expectedOut = 16_000;
           const budget = row
             ? contextBudget(
                 row.context,
-                agentPolicy?.expectedOutputTokens ?? 16_000,
+                expectedOut,
                 input.machine.context.maxChars,
               )
             : null;
@@ -1755,8 +1754,8 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
         let chars = rendered.chars + toolChars;
         lastRequestChars = chars;
         recorder.recordContext(chars);
-        const agentPolicy = input.fullPolicy?.agents?.[input.agent.name];
-        const estimate = estimateTokens(chars, agentPolicy?.expectedOutputTokens ?? 16_000);
+        const expectedOut = 16_000;
+        const estimate = estimateTokens(chars, expectedOut);
         let repickReason: "initial" | "retry" | "context" | "model-missing" | undefined =
           !currentRow
             ? "initial"
@@ -1801,7 +1800,7 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
         recorder.event("model_select", {
           call: callIndex,
           key: currentRow.key,
-          estimate: estimateTokens(chars, (input.fullPolicy?.agents?.[input.agent.name])?.expectedOutputTokens ?? 16_000),
+          estimate: estimateTokens(chars, 16_000),
           eligibleCount: result.eligibleCount,
           candidates: result.candidates,
           rejectedCount: result.rejectedCount,
@@ -1857,12 +1856,6 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
         if (finishRequested) return { action: "end" as const };
         const usage = message.usage ?? zeroUsage;
         totalTokens += usage.totalTokens;
-        const agentPol = input.fullPolicy?.agents?.[input.agent.name];
-        if (agentPol?.budgetTokens !== undefined && totalTokens > agentPol.budgetTokens) {
-          budgetExhausted = true;
-          recorder.event("budget_exhausted", { totalTokens, budget: agentPol.budgetTokens });
-          return { action: "end" as const };
-        }
         if (maxTurns > 0 && turns >= maxTurns) {
           // A final answer with no tool calls is a natural completion, not a cap.
           const wantsMore = message.content.some((block) => block.type === "toolCall");
@@ -2021,7 +2014,7 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
               ...(turnText ? { text: turnText.length > MODEL_IO_CAP ? turnText.slice(0, MODEL_IO_CAP) + "\n…[truncated]" : turnText } : {}),
             });
             const estimatedCost =
-              estimateCallCost(currentRow!.pricing, usage.input, Math.max(usage.output, (input.fullPolicy?.agents?.[input.agent.name])?.expectedOutputTokens ?? 16_000)) *
+              estimateCallCost(currentRow!.pricing, usage.input, Math.max(usage.output, 16_000)) *
               providerMultiplier(input.machine, currentRow!.providerID);
             recorder.recordCall(
               {
@@ -2442,9 +2435,6 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
         status = "paused";
       } else if (interruptRequested || input.signal?.aborted) {
         status = "interrupted";
-      } else if (budgetExhausted) {
-        status = "blocked";
-        error = `token budget exhausted (${(input.fullPolicy?.agents?.[input.agent.name])?.budgetTokens ?? "unknown"})`;
       } else if (turnCapHit) {
         status = "blocked";
         error = `turn cap reached (${maxTurns}) before the run finished`;

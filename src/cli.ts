@@ -21,7 +21,7 @@ async function main(): Promise<void> {
   const [command, ...rest] = process.argv.slice(2);
   // Ensure the nested per-project repo exists. The marker short-circuits on
   // later runs, so this only touches the network on first use. `init` does it
-  // itself (after writing policy.toml); help/version stay offline; the TUI
+  // itself; help/version stay offline; the TUI
   // bootstraps in runTui().
   if (command && !["help", "--help", "-h", "version", "--version", "init", "tui"].includes(command)) {
     const { ensureMetaRepo } = await import("./meta-repo.js");

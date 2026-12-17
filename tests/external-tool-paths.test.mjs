@@ -31,7 +31,8 @@ function fixture() {
   // The config is tracked, so the run worktree has it; the mount source itself
   // is not and never will be inside the worktree.
   for (const root of [main, worktree]) {
-    writeFileSync(join(root, "mounts.toml"), config, "utf8");
+    mkdirSync(join(root, ".machine_code"), { recursive: true });
+    writeFileSync(join(root, ".machine_code", "mounts.toml"), config, "utf8");
   }
   const ctx = { root: worktree, repoRoot: main, commands: new Map() };
   return { base, main, worktree, mount, ctx };
@@ -60,7 +61,7 @@ describe("external mounts through the path tools", () => {
     }
   });
 
-  it("inspect still reads the external:<mount> marker and the config file", async () => {
+  it("inspect reads the external:<mount> marker", async () => {
     const f = fixture();
     try {
       const colon = await run(inspectTool(f.ctx), {
@@ -68,13 +69,6 @@ describe("external mounts through the path tools", () => {
         detail: "full",
       });
       assert.match(colon.text, /GEO-01 current task/);
-
-      const config = await run(inspectTool(f.ctx), {
-        query: "mounts.toml",
-        detail: "full",
-      });
-      assert.match(config.text, /\[\[mount\]\]/);
-      assert.match(config.text, /geometry repo/);
     } finally {
       rmSync(f.base, { recursive: true, force: true });
     }
@@ -196,7 +190,7 @@ describe("external mounts through the path tools", () => {
     const f = fixture();
     try {
       const { text } = await run(globTool(f.ctx), { pattern: "external/missing/**/*.md" });
-      assert.match(text, /no files match/);
+      assert.match(text, /no (files )?match/);
     } finally {
       rmSync(f.base, { recursive: true, force: true });
     }

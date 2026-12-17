@@ -177,6 +177,28 @@ export function metaRepoInfo(layout: Layout): MetaRepoInfo {
   };
 }
 
+/**
+ * The parent repo must ignore `.machine_code/`: issues, config and local state
+ * all belong to the nested repo. Written before any nested commit so a first
+ * push can never pick up cache or worktrees.
+ */
+export function ensureParentIgnore(repoRoot: string): void {
+  const file = join(repoRoot, ".gitignore");
+  let text = "";
+  try {
+    if (existsSync(file)) text = readFileSync(file, "utf8");
+  } catch {
+    text = "";
+  }
+  const has = text.split("\n").some((line) => line.trim() === ".machine_code/");
+  if (has) return;
+  try {
+    writeFileSync(file, `${text.replace(/\n*$/, "\n")}.machine_code/\n`, "utf8");
+  } catch {
+    // Best-effort; a missing rule does not block the nested repo.
+  }
+}
+
 function writeTemplates(layout: Layout): void {
   // The ignore file must exist before any `git add`, or the local cache and
   // worktrees get swept into the first commit.
@@ -231,6 +253,7 @@ export async function ensureMetaRepo(
   options: { offline?: boolean; pull?: boolean } = {},
 ): Promise<MetaRepoInfo> {
   const { offline = false, pull = true } = options;
+  ensureParentIgnore(layout.repoRoot);
   const current = metaRepoInfo(layout);
   if (current.initialized && current.state === "synced") {
     // Event-driven sync while we are here: startup and any command that
@@ -329,7 +352,7 @@ export async function surgicalCommit(
 
 /** First commit of a freshly initialized nested repo. */
 async function initialCommit(layout: Layout): Promise<boolean> {
-  const candidates = [".gitignore", "gates.toml", "mounts.toml", "allowed_scripts.toml", "policy.toml"];
+  const candidates = [".gitignore", "gates.toml", "mounts.toml", "allowed_scripts.toml"];
   const paths = candidates.filter((name) => existsSync(join(layout.repoDir, name)));
   return surgicalCommit(layout, paths, "initialize nested machine_code repo");
 }

@@ -85,34 +85,6 @@ export async function cmdInit(): Promise<number> {
     process.stdout.write(`\nadded ${rule} to .gitignore\n`);
   }
 
-  if (!existsSync(l.policyFile)) {
-    mkdirSync(l.repoDir, { recursive: true });
-    writeFileSync(
-      l.policyFile,
-      `# machine_code repo policy (committed). Unknown keys are ignored.\n` +
-        `\n` +
-        `# Excluded from every search, in addition to the built-in set:\n` +
-        `#   ${SEARCH_EXCLUDES.join(", ")}\n` +
-        `# search_exclude = ["fixtures/large"]\n` +
-        `\n[agents.architect]\n` +
-        `# min_context = 32000\n` +
-        `# expected_output_tokens = 2000\n` +
-        `# max_output_tokens = 8000\n` +
-        `# budget_tokens = 200000\n` +
-        `# min_fit = 7.0\n` +
-        `# min_capability = 0\n` +
-        `# [agents.general.axes]\n` +
-        `# reasoning = 7.2\n` +
-        `# code = 6.0\n` +
-        `# agentic = 6.0\n` +
-        `# general = 6.0\n`,
-      "utf8",
-    );
-    process.stdout.write(`wrote ${l.policyFile}\n`);
-    // policy.toml lives in the nested repo; record it when that repo exists.
-    scheduleCommit(l.repoRoot, ["policy.toml"], "Add repo policy");
-  }
-
   try {
     loadMachineConfig(l);
   } catch (error) {
@@ -234,9 +206,8 @@ export function cmdProviders(): number {
 /* ------------------------------------------------------------------ policy */
 
 
-export function policyTemplate(kind: "machine" | "repo"): string {
-  if (kind === "machine") {
-    return `# machine_code machine config (global defaults; repo policy wins)
+export function policyTemplate(): string {
+  return `# machine_code machine config (global defaults)
 [selection]
 tier = "paid"              # paid | local
 # free_cloud_models_enabled = false  # allow zero-price cloud offers (ollama is always selectable)
@@ -248,7 +219,6 @@ tier = "paid"              # paid | local
 # tool_call = true
 # [selection.axes]         # global per-axis floors
 # reasoning = 7.0
-# code = 6.0
 # [selection.weights]      # global role-agnostic axis weights
 # reasoning = 0.25
 
@@ -256,18 +226,6 @@ tier = "paid"              # paid | local
 # Subscription quota is worth ~6x list; 0.5 is a conservative 2x discount.
 cost_multiplier = 0.5
 funded = true
-`;
-  }
-  return `# machine_code repo policy (committed; overrides machine config)
-# [agents.engineer]
-# min_fit = 7.0           # primary role-weighted gate
-# [agents.engineer.axes]
-# code = 6.5
-# agentic = 6.5
-# reasoning = 5.5
-# general = 3.0
-# [agents.engineer.weights]
-# code = 0.40
 `;
 }
 
@@ -277,10 +235,11 @@ export function cmdPolicy(argv: string[]): number {
   const l = layout();
 
   if (positional[0] === "edit") {
-    const target = flags.has("repo") ? l.policyFile : l.machineConfig;
+    if (flags.has("repo")) fail("repo policy was removed; per-role overrides live in data/agents/<role>.toml and the machine config");
+    const target = l.machineConfig;
     if (!existsSync(target)) {
       mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, policyTemplate(flags.has("repo") ? "repo" : "machine"), "utf8");
+      writeFileSync(target, policyTemplate(), "utf8");
     }
     const editor = process.env.VISUAL || process.env.EDITOR || "vi";
     const result = spawnSync(editor, [target], { stdio: "inherit" });
@@ -297,7 +256,7 @@ export function cmdPolicy(argv: string[]): number {
           tier: machine.selection.tier,
           free_cloud_models_enabled: machine.selection.freeCloudModelsEnabled,
           providers: machine.providers,
-          files: { machine: l.machineConfig, repo: l.policyFile },
+          files: { machine: l.machineConfig },
         },
         null,
         2,
@@ -322,7 +281,6 @@ export function cmdPolicy(argv: string[]): number {
     );
   }
   process.stdout.write(`machine config:    ${l.machineConfig}\n`);
-  process.stdout.write(`repo policy file:  ${l.policyFile}\n`);
 
   const names = role ? [role] : [...AGENT_NAMES];
   for (const name of names) {
@@ -594,9 +552,8 @@ export function cmdConfig(argv: string[]): number {
   const sub = positional[0] ?? "show";
   const l = layout();
   let machine;
-  let policy;
   try { machine = loadMachineConfig(l); } catch { machine = undefined; }
-  const rows = buildSettings(l, machine, policy);
+  const rows = buildSettings(l, machine);
   if (sub === "paths") {
     for (const row of rows.filter((entry) => entry.section === "paths")) process.stdout.write(`${row.label.padEnd(18)} ${row.value}\n`);
     return 0;
@@ -621,7 +578,6 @@ export function cmdConfig(argv: string[]): number {
     const targetArg = positional[1] ?? "machine";
     const target =
       targetArg === "machine" ? l.machineConfig :
-      targetArg === "repo" ? l.policyFile :
       targetArg === "catalogue" ? l.catalogueFile :
       targetArg === "tools" ? join(l.repoDir, "tools") :
       targetArg === "scripts" ? join(l.repoDir, "allowed_scripts.toml") :
@@ -635,7 +591,7 @@ export function cmdConfig(argv: string[]): number {
     const result = spawnSync(`${editor}`, [target], { stdio: "inherit", shell: false });
     return result.status ?? 0;
   }
-  fail("usage: machine_code config [paths|show|edit [machine|repo|catalogue|tools|scripts|gates|path]]");
+  fail("usage: machine_code config [paths|show|edit [machine|catalogue|tools|scripts|gates|path]]");
 }
 
 /* --------------------------------------------------------------- correction */

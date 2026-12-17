@@ -323,7 +323,6 @@ export function issueCommands(root: string): CommandSpec[] {
         files: { type: "string", required: true, description: "REQUIRED for features/bugs: comma-separated repo paths or globs the issue touches." },
         tags: { type: "string", description: "Comma-separated tags." },
         acceptance: { type: "string", required: true, description: "REQUIRED for features/bugs: comma-separated gate commands from .machine_code/gates.toml (e.g. gate:build)." },
-        verify: { type: "string", description: "Legacy alias for acceptance." },
         post: { type: "string", description: "Optional comma-separated post-merge scripts: work that must always run after this issue merges (e.g. \"script:sync, script:release\"). Each entry: script:<name> followed by argv tokens (no commas/quoting inside an entry). Features/bugs only." },
         verification: { type: "string", description: "direct | verified." },
         review: { type: "string", description: "none | human." },
@@ -411,7 +410,7 @@ export function issueCommands(root: string): CommandSpec[] {
           if (!files || files.length === 0) {
             return { text: `issue:create requires files for ${kind} (e.g. files: "src/checkout/cart.ts"); investigate first, never guess`, isError: true };
           }
-          const acceptance = asList(args.acceptance) ?? asList(args.verify);
+          const acceptance = asList(args.acceptance);
           if (!acceptance || acceptance.length === 0) {
             return { text: `issue:create requires acceptance for ${kind} (e.g. acceptance: "gate:build"); name the gate that proves it`, isError: true };
           }
@@ -440,7 +439,6 @@ export function issueCommands(root: string): CommandSpec[] {
             ...(asList(args.files) ? { files: asList(args.files)! } : {}),
             ...(asList(args.tags) ? { tags: asList(args.tags)! } : {}),
             ...(asList(args.acceptance) ? { acceptance: asList(args.acceptance)! } : {}),
-            ...(asList(args.verify) ? { verify: asList(args.verify)! } : {}),
             ...(asList(args.post) ? { post: asList(args.post)! } : {}),
             ...(asList(args.keywords) ? { keywords: asList(args.keywords)! } : {}),
             ...(asList(args.references) ? { references: asList(args.references)! } : {}),

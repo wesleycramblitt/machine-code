@@ -283,8 +283,9 @@ describe("gate self-run refusal", () => {
     try {
       mkdirSync(join(mountRoot, ".git"), { recursive: true });
       mkdirSync(join(mountRoot, ".machine_code", "issues", "features", "todo"), { recursive: true });
+      mkdirSync(join(repoRoot, ".machine_code"), { recursive: true });
       writeFileSync(
-        join(repoRoot, "mounts.toml"),
+        join(repoRoot, ".machine_code", "mounts.toml"),
         `[[mount]]\nname = "Other"\nsource = "${mountRoot}"\n`,
         "utf8",
       );

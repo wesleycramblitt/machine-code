@@ -181,7 +181,7 @@ export const issueCurationVerifyCommand: CommandSpec = {
               `${changed.rel}: ideas carry no files: — name the exact paths on the features/bugs this idea produces`,
             );
           }
-          const badIdeaGates = gateErrors("ideas", [...changed.acceptance, ...changed.verify]);
+          const badIdeaGates = gateErrors("ideas", changed.acceptance);
           for (const why of badIdeaGates) quality.push(`${changed.rel}: ${why}`);
           continue;
         }
@@ -197,12 +197,12 @@ export const issueCurationVerifyCommand: CommandSpec = {
               `(observable change, current state with file:line anchors, verification)`,
           );
         }
-        const badGates = gateErrors(changed.kind, [...changed.acceptance, ...changed.verify]);
+        const badGates = gateErrors(changed.kind, changed.acceptance);
         for (const why of badGates) quality.push(`${changed.rel}: ${why}`);
         if (changed.files.length === 0) {
           quality.push(`${changed.rel}: missing files: — investigate and name the exact paths or globs`);
         }
-        if (changed.acceptance.length === 0 && changed.verify.length === 0) {
+        if (changed.acceptance.length === 0) {
           quality.push(`${changed.rel}: missing acceptance: — name the gate that proves it (e.g. gate:build)`);
         }
         if (changed.keywords.length === 0) {

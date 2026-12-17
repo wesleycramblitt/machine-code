@@ -77,10 +77,8 @@ export function withSyncGate(gates: readonly GateSpec[], baseBranch?: string): G
  * Only the issue's explicit acceptance list is used. No implicit gates.
  * If the issue has no acceptance, the change completes directly.
  *
- * Older gate names — `script:build`/`script:test` and `make:build`/`make:test`
- * — are normalized to `gate:build`/`gate:test`, which read their shell text
- * from `.machine_code/gates.toml`. Stored issues keep working, but the command
- * text now comes from the nested repo, never a Makefile.
+ * Gate names are dispatched as written; `gate:build`/`gate:test` read their
+ * shell text from `.machine_code/gates.toml` (no Makefile, no script names).
  */
 export function resolveGates(
   packet: TaskPacket,
@@ -95,13 +93,8 @@ export function resolveGates(
   if (packet.kind === "references") {
     return [{ command: "reference:verify", args: {}, required: true }];
   }
-  const normalize = (command: string): string => {
-    if (command === "script:build" || command === "make:build") return "gate:build";
-    if (command === "script:test" || command === "make:test") return "gate:test";
-    return command;
-  };
   return packet.acceptance.map((a) => ({
-    command: normalize(a.command),
+    command: a.command,
     args: a.args ?? {},
     required: true,
   }));

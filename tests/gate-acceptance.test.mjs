@@ -18,7 +18,6 @@ import {
   writeIssue,
   updateIssueContents,
   gateErrors,
-  normalizeGate,
   normalizeAcceptance,
   cyclicDepends,
   findIssue,
@@ -56,14 +55,8 @@ describe("gateErrors", () => {
     assert.match(gateErrors("references", ["gate:build"])[0], /not a reference gate/);
   });
 
-  it("retires research:verify and the old script/make gate names", () => {
-    assert.equal(normalizeGate("research:verify"), "issue-curation:verify");
-    assert.equal(normalizeGate("script:build"), "gate:build");
-    assert.equal(normalizeGate("make:test"), "gate:test");
-    assert.deepEqual(normalizeAcceptance(["research:verify", "script:test"]), [
-      "issue-curation:verify",
-      "gate:test",
-    ]);
+  it("trims gate names without renaming them", () => {
+    assert.deepEqual(normalizeAcceptance([" gate:build ", "", "gate:test"]), ["gate:build", "gate:test"]);
   });
 });
 
@@ -155,58 +148,6 @@ describe("writeIssue", () => {
         prompt: "x".repeat(240),
       });
       assert.deepEqual(idea.acceptance, ["issue-curation:verify"]);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it("normalizes a retired gate when reading an old idea back", () => {
-    const { root, l } = repo();
-    try {
-      writeIssue(l, {
-        kind: "ideas",
-        slug: "legacy-idea",
-        prompt: "x".repeat(240),
-        acceptance: ["research:verify"],
-        status: "researched",
-      });
-      const issue = findIssue(l, "legacy-idea");
-      assert.deepEqual(issue.verify, ["issue-curation:verify"]);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it("rejects a retired curation gate on a feature at create time", () => {
-    const { root, l } = repo();
-    try {
-      assert.throws(
-        () =>
-          writeIssue(l, {
-            kind: "features",
-            slug: "legacy-feature",
-            prompt: "x".repeat(240),
-            files: ["src/a.ts"],
-            acceptance: ["research:verify"],
-          }),
-        /proves a curation run, not a build/,
-      );
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it("does not rewrite file paths through the gate normalizer", () => {
-    const { root, l } = repo();
-    try {
-      writeIssue(l, {
-        kind: "features",
-        slug: "odd-path",
-        prompt: "x".repeat(240),
-        files: ["research:verify.java"],
-        acceptance: ["gate:build"],
-      });
-      assert.deepEqual(findIssue(l, "odd-path").files, ["research:verify.java"]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
