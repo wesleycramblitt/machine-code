@@ -212,6 +212,15 @@ export function handleComposerKeys(s: TuiState, ctx: KeyServices, data: string):
         return true;
       }
     }
+    if (key && key.startsWith("script:")) {
+      // Untrusted scripts are blocked by default. Space grants "allow once"
+      // for this run only; Trust is set in allowed_scripts.toml by hand.
+      const name = key.slice("script:".length);
+      if (s.newRunScriptAllow.has(name)) s.newRunScriptAllow.delete(name);
+      else s.newRunScriptAllow.add(name);
+      ctx.draw();
+      return true;
+    }
     if (key && key.startsWith("skill:")) {
       // Three modes cycle: include (body inlined) → on-demand
       // (description only, pulled with the skill tool) → exclude.

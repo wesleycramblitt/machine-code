@@ -172,6 +172,8 @@ export interface RunLoopInput {
    * clamped per model to 10% of its input budget). */
   symbolsMaxChars?: number;
   
+  /** Scripts allowed for this run only (composer "Allow once"). */
+  scriptAllow?: string[];
   /** Composer-excluded skill names the skill tool must refuse. */
   skillExcludes?: string[];
 
@@ -1272,6 +1274,7 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
       allowMutations: (input.agentCapabilities ?? []).includes("code:write"),
       capabilities: input.agentCapabilities ?? [],
       allowedPaths: input.agent.allowedPaths,
+      ...(input.scriptAllow ? { scriptAllow: input.scriptAllow } : {}),
     };
     const rawTools = coreTools(toolCtx, input.agent.tools);
     // Files the run is about ride in as native inspect pairs from turn 0: the

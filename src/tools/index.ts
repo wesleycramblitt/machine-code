@@ -93,6 +93,8 @@ export interface ToolContext {
   namedBlocksDir?: string;
   /** Run directory for run-scoped tracking (e.g. changed-issue log). */
   runDir?: string;
+  /** Script names allowed for this run only (composer "Allow once"). */
+  scriptAllow?: readonly string[];
 }
 
 function ok(text: string): AgentToolResult<undefined> {
@@ -2121,6 +2123,7 @@ export function commandTool(ctx: ToolContext): AgentTool<typeof CommandParams> {
             processes: ctx.processes,
             ...(ctx.issuePath ? { issuePath: ctx.issuePath } : {}),
             ...(ctx.runDir ? { runDir: ctx.runDir } : {}),
+            ...(ctx.scriptAllow ? { scriptAllow: ctx.scriptAllow } : {}),
             changedFiles: ctx.state
               ? () => {
                   const seen = new Set<string>();

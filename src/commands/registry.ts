@@ -359,6 +359,9 @@ export interface CommandContext {
   issuePath?: string;
   /** Run directory for run-scoped state (e.g. the pre-run issue snapshot). */
   runDir?: string;
+  /** Script names allowed for this run only (composer "Allow once"). Trusted
+   * scripts come from allowed_scripts.toml instead; neither is passed to gates. */
+  scriptAllow?: readonly string[];
 }
 
 /** Param-confusion redirects: find and read share one workflow and models carry

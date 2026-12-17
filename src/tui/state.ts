@@ -225,6 +225,8 @@ export interface TuiState {
   newIssue: NewIssueSettings;
   /** Repo root for the new issue. */
   newIssueRepo: string;
+  /** Scripts allowed for the next run only ("Allow once"). Trust is config. */
+  newRunScriptAllow: Set<string>;
   /** Prompt insert mode. */
   newIssueInsert: boolean;
   /** Esc confirm before leaving unsaved prompt. */
@@ -364,6 +366,7 @@ export function createTuiState(repoRoot: string): TuiState {
     newRunSkillModes: new Map<string, SkillMode>(),
     newRunSkillShown: new Map<string, SkillMode>(),
     newRunRequiredSkills: [],
+    newRunScriptAllow: new Set(),
     newRunPreviewCache: null,
     newIssue: {
       kind: "features",

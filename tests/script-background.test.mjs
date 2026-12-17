@@ -34,6 +34,21 @@ function setup() {
   };
   write("fast.sh", "#!/bin/sh\necho \"fast:$1\"\n");
   write("slow.sh", "#!/bin/sh\necho \"slow-start:$1\"\nsleep \"${2:-3}\"\necho \"slow-done:$1\"\n");
+  write("untrusted.sh", "#!/bin/sh\necho \"untrusted-ran\"\n");
+  write("env.sh", "#!/bin/sh\necho \"mc-wt=$MC_WORKTREE\"\necho \"mc-root=$MC_ROOT\"\n");
+  // Trust these scripts: unlisted scripts are blocked by default, and
+  // "allow once" covers the rest for one run.
+  mkdirSync(join(repoRoot, ".machine_code"), { recursive: true });
+  writeFileSync(
+    join(repoRoot, ".machine_code", "allowed_scripts.toml"),
+    [
+      "[[script]]", 'path = "scripts/fast.sh"',
+      "[[script]]", 'path = "scripts/slow.sh"',
+      "[[script]]", 'path = "scripts/env.sh"',
+      "",
+    ].join("\n"),
+    "utf8",
+  );
   const commands = new Map([
     ...CORE_COMMANDS,
     ...scriptCommands(repoRoot),
@@ -155,6 +170,51 @@ describe("background script execution", () => {
         signal(),
       );
       assert.match(text(waited), /finished status=(killed|failed)/);
+    } finally {
+      rmSync(repoRoot, { recursive: true, force: true });
+      rmSync(runDir, { recursive: true, force: true });
+    }
+  });
+
+  it("blocks an untrusted script unless the run allows it once", async () => {
+    const { repoRoot, runDir, commands } = setup();
+    try {
+      const base = {
+        root: repoRoot,
+        repoRoot,
+        commands,
+        tools: ["command"],
+        allowMutations: true,
+        capabilities: ["code:read", "code:write", "context:inherit", "run:read"],
+      };
+      const blocked = await commandTool(base).execute(
+        "t1",
+        { action: "run", name: "script:untrusted", args: {} },
+        signal(),
+      );
+      assert.equal(blocked.isError, true);
+      assert.match(text(blocked), /is blocked/);
+
+      const allowed = await commandTool({ ...base, scriptAllow: ["untrusted"] }).execute(
+        "t2",
+        { action: "run", name: "script:untrusted", args: {} },
+        signal(),
+      );
+      assert.ok(!allowed.isError, text(allowed));
+      assert.match(text(allowed), /untrusted-ran/);
+    } finally {
+      rmSync(repoRoot, { recursive: true, force: true });
+      rmSync(runDir, { recursive: true, force: true });
+    }
+  });
+
+  it("exposes MC_WORKTREE and MC_ROOT to scripts", async () => {
+    const { repoRoot, runDir, tool } = setup();
+    try {
+      const out = await tool.execute("t1", { action: "run", name: "script:env", args: {} }, signal());
+      assert.ok(!out.isError, text(out));
+      assert.match(text(out), new RegExp(`mc-wt=${repoRoot}`));
+      assert.match(text(out), new RegExp(`mc-root=${repoRoot}`));
     } finally {
       rmSync(repoRoot, { recursive: true, force: true });
       rmSync(runDir, { recursive: true, force: true });

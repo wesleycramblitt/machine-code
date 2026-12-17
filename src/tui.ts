@@ -908,6 +908,10 @@ export async function runTui(): Promise<void> {
       });
       args.push("--min-axes", floors.join(","));
     }
+    if (s.newRunScriptAllow.size > 0) {
+      // Per-run only: recorded with the run, never written to config.
+      args.push("--allow-script", [...s.newRunScriptAllow].join(","));
+    }
     if (s.newrun.item) {
       args.push("--item", s.newrun.item);
     }
@@ -1382,6 +1386,7 @@ export async function runTui(): Promise<void> {
         contextFiltering: s.newRunContextFiltering,
         excluded: s.newRunContextExcluded,
         included: s.newRunContextIncluded,
+        scriptAllow: s.newRunScriptAllow,
         sortMode: s.newRunSortMode,
         issueMode: s.newRunIssueMode,
         skillModes: s.newRunSkillModes,

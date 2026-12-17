@@ -80,6 +80,8 @@ export interface ComposerProps extends Viewport {
   contextFiltering: boolean;
   excluded: ReadonlySet<string>;
   included: ReadonlySet<string>;
+  /** Scripts allowed for this run only ("Allow once"); Trust lives in config. */
+  scriptAllow: ReadonlySet<string>;
   /** Context-tab sort mode: build order, selected-first, or recent-first. */
   sortMode: ComposerSortMode;
   /** Issues-tab select mode: exactly one primary vs N references. */

@@ -167,6 +167,13 @@ export async function cmdRun(argv: string[]): Promise<number> {
     if (!valid.includes(ambiguityFlag)) fail(`--ambiguity must be one of ${valid.join(", ")}`);
     agentOverrides.ambiguity = ambiguityFlag as AgentConfig["ambiguity"];
   }
+  // Scripts allowed for this run only (composer "Allow once"): a comma list,
+  // since the flag parser keeps one value per name. Trust lives in
+  // allowed_scripts.toml; this never persists.
+  const scriptAllow = (flags.get("allow-script") ?? "")
+    .split(",")
+    .map((name) => name.trim())
+    .filter(Boolean);
   // A detached delegated child runs a single agent directly (task tool spawn).
   const directExec = flags.has("direct-exec");
 
@@ -1185,6 +1192,7 @@ export async function cmdRun(argv: string[]): Promise<number> {
       ...(seedRanges.length > 0 ? { seedRanges } : {}),
       ...(symbolsMaxChars !== undefined ? { symbolsMaxChars } : {}),
       skipMap,
+      ...(scriptAllow.length > 0 ? { scriptAllow } : {}),
       skillExcludes,
       signal: abort.signal,
       ...(issueGates ? { gates: issueGates } : {}),
@@ -1239,6 +1247,7 @@ export async function cmdRun(argv: string[]): Promise<number> {
       ...(seedRanges.length > 0 ? { seedRanges } : {}),
       ...(symbolsMaxChars !== undefined ? { symbolsMaxChars } : {}),
       skipMap,
+      ...(scriptAllow.length > 0 ? { scriptAllow } : {}),
       skillExcludes,
       signal: abort.signal,
       ...(issueGates ? { gates: issueGates } : {}),

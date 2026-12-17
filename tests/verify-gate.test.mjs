@@ -18,6 +18,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -161,24 +162,42 @@ describe("gate self-run refusal", () => {
     }
   });
 
-  it("lets an engineer run a HEAD repo-root script with argv from the worktree", async () => {
+  it("runs the trusted worktree copy so paths resolve inside the run tree", async () => {
     const repoRoot = mkdtempSync(join(tmpdir(), "mc-script-repo-"));
     const worktree = mkdtempSync(join(tmpdir(), "mc-script-wt-"));
     try {
       writeHelloScript(repoRoot, "HEAD");
-      // A worktree copy with a different body must never execute this run.
-      writeHelloScript(worktree, "WORKTREE-COPY");
+      writeFileSync(
+        join(repoRoot, ".machine_code.toml.tmp"),
+        "",
+        "utf8",
+      );
+      mkdirSync(join(repoRoot, ".machine_code"), { recursive: true });
+      writeFileSync(
+        join(repoRoot, ".machine_code", "allowed_scripts.toml"),
+        "[[script]]\npath = \"scripts/hello.sh\"\n",
+        "utf8",
+      );
+      // Commit the script so HEAD has a blob to compare against.
+      const git = (...args) =>
+        execFileSync("git", args, { cwd: repoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+      git("init", "-q", "-b", "main");
+      git("add", "-A");
+      git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "base");
+      // The worktree copy is byte-identical to HEAD: it executes, and $0 is
+      // the worktree path, so a script's own dirname lands in the run tree.
+      writeHelloScript(worktree, "HEAD");
+
       const tool = commandTool(engineerCtx(repoRoot, worktree));
       const out = await tool.execute(
         "t1",
         { action: "run", name: "script:hello", args: { argv: ["session name", "--voice", "claire"] } },
         new AbortController().signal,
       );
-      assert.ok(!out.isError, out.content.map((c) => c.text ?? "").join("\n"));
       const text = out.content.map((c) => c.text ?? "").join("\n");
+      assert.ok(!out.isError, text);
       assert.match(text, /marker=HEAD/);
-      assert.ok(!text.includes("WORKTREE-COPY"));
-      assert.match(text, new RegExp(`script=${realpathSync(join(repoRoot, "scripts", "hello.sh"))}`));
+      assert.match(text, new RegExp(`script=${realpathSync(join(worktree, "scripts", "hello.sh"))}`));
       assert.match(text, new RegExp(`cwd=${realpathSync(worktree)}`));
       assert.match(text, /arg:session name/);
       assert.match(text, /arg:--voice/);
@@ -186,6 +205,50 @@ describe("gate self-run refusal", () => {
     } finally {
       rmSync(repoRoot, { recursive: true, force: true });
       rmSync(worktree, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a worktree script that differs from its committed version", async () => {
+    const repoRoot = mkdtempSync(join(tmpdir(), "mc-script-drift-"));
+    const worktree = mkdtempSync(join(tmpdir(), "mc-script-drift-wt-"));
+    try {
+      writeHelloScript(repoRoot, "HEAD");
+      mkdirSync(join(repoRoot, ".machine_code"), { recursive: true });
+      writeFileSync(
+        join(repoRoot, ".machine_code", "allowed_scripts.toml"),
+        "[[script]]\npath = \"scripts/hello.sh\"\n",
+        "utf8",
+      );
+      const git = (...args) =>
+        execFileSync("git", args, { cwd: repoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+      git("init", "-q", "-b", "main");
+      git("add", "-A");
+      git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "base");
+      // An agent-edited copy must not execute until it is committed.
+      writeHelloScript(worktree, "WORKTREE-COPY");
+
+      const tool = commandTool(engineerCtx(repoRoot, worktree));
+      const out = await tool.execute("t1", { action: "run", name: "script:hello", args: {} }, new AbortController().signal);
+      const text = out.content.map((c) => c.text ?? "").join("\n");
+      assert.equal(out.isError, true);
+      assert.match(text, /differs from its committed version/);
+      assert.ok(!text.includes("WORKTREE-COPY"));
+    } finally {
+      rmSync(repoRoot, { recursive: true, force: true });
+      rmSync(worktree, { recursive: true, force: true });
+    }
+  });
+
+  it("blocks scripts that are not listed in allowed_scripts.toml", async () => {
+    const repoRoot = mkdtempSync(join(tmpdir(), "mc-script-untrusted-"));
+    try {
+      writeHelloScript(repoRoot, "HEAD");
+      const tool = commandTool(engineerCtx(repoRoot, repoRoot));
+      const out = await tool.execute("t1", { action: "run", name: "script:hello", args: {} }, new AbortController().signal);
+      assert.equal(out.isError, true);
+      assert.match(out.content.map((c) => c.text ?? "").join("\n"), /is blocked/);
+    } finally {
+      rmSync(repoRoot, { recursive: true, force: true });
     }
   });
 

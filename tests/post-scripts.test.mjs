@@ -36,6 +36,21 @@ function repo() {
   script("gen.sh", "#!/bin/sh\nset -eu\nprintf 'gen:%s\\n' \"$1\" > generated.txt\n");
   script("sync.sh", "#!/bin/sh\nset -eu\ntest -f generated.txt\nprintf 'synced\\n' > synced.txt\n");
   script("broken.sh", "#!/bin/sh\necho broken-output\nexit 7\n");
+  // Scripts are blocked unless granted Trust in allowed_scripts.toml.
+  mkdirSync(join(root, ".machine_code"), { recursive: true });
+  writeFileSync(
+    join(root, ".machine_code", "allowed_scripts.toml"),
+    [
+      "[[script]]",
+      'path = "scripts/gen.sh"',
+      "[[script]]",
+      'path = "scripts/sync.sh"',
+      "[[script]]",
+      'path = "scripts/broken.sh"',
+      "",
+    ].join("\n"),
+    "utf8",
+  );
   writeFileSync(join(root, "a.txt"), "base\n");
   git("add", "-A");
   git("commit", "-q", "-m", "base");

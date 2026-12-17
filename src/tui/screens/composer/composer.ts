@@ -26,13 +26,15 @@ import { resolveAgent } from "../../../agents/config.js";
 import { roleSkillPresets } from "../../../agents.js";
 import { defaultSkillsFor, resolveSkillMode, skillMetas, type SkillMode } from "../../../context/references.js";
 import { contextBudget } from "../../../context/budget.js";
-import { artifactPath, listArtifacts } from "../../../artifacts/registry.js";
+import { listArtifacts } from "../../../artifacts/registry.js";
 import { listReferenceEntries } from "../../../references/store.js";
 import { readCachedMap } from "../../../map/deterministic.js";
 import type { FileHint } from "../../../map/suggest.js";
 import { getExternalMounts } from "../../../external/env.js";
 import { capFor } from "../../../context/preview.js";
 import { isDocPath } from "../../../docs.js";
+import { scriptCommands } from "../../../commands/scripts.js";
+import { trustedScriptNames } from "../../../scripts-config.js";
 
 import { skillListItems, toolListItems, tokensForChars } from "../../tools.js";
 import { loadAvailability } from "../../../availability.js";
@@ -45,7 +47,7 @@ export function renderComposer(props: ComposerProps): ComposerFrame {
   const { insert, cursor, colon } = props;
   const { contextFiltering } = props;
   const contextFilterRaw: string = props.contextFilter;
-  const { excluded, included, skillModes, skillShown, preview, pickers } = props;
+  const { excluded, included, skillModes, skillShown, preview, pickers, scriptAllow } = props;
   const issueMode = props.issueMode ?? "primary";
   let contextTab: number = props.contextTab;
   let contextItem = props.contextItem;
@@ -274,30 +276,25 @@ export function renderComposer(props: ComposerProps): ComposerFrame {
   }
   const scriptItems: ContextPanelItem[] = itemsFor(["script"]);
   const knownScripts = new Set(scriptItems.map((item) => item.key));
-  for (const artifact of artifacts.filter((item) => item.kind === "script")) {
-    const key = `script:${artifact.name}`;
+  // Every discovered script lists with its execution state. Untrusted scripts
+  // are blocked by default; Space grants "allow once" for this run only.
+  // Trust itself is config (allowed_scripts.toml) and is never set from here.
+  const trustedScripts = trustedScriptNames(repoRoot);
+  for (const [commandName, spec] of scriptCommands(repoRoot)) {
+    const name = commandName.slice("script:".length);
+    const key = `script:${name}`;
     if (knownScripts.has(key)) continue;
-    let size = 0;
-    let mtime = 0;
-    const path = artifactPath(newRunLayout, artifact);
-    if (path) {
-      try {
-        const st = statSync(path);
-        size = st.size;
-        mtime = st.mtimeMs;
-      } catch {
-        // keep the row visible with an unknown size
-      }
-    }
+    const state = trustedScripts.has(name) ? "trusted" : scriptAllow.has(name) ? "allow once" : "block";
     scriptItems.push({
-      text: `script:${artifact.name} · script · available`,
-      chars: size,
+      text: `script:${name} · ${state}`,
+      chars: 0,
       exists: true,
       key,
-      available: true,
+      available: false,
       counted: false,
-      mtime,
+      mtime: 0,
     });
+    void spec;
   }
   const docItems: ContextPanelItem[] = itemsFor(["docs"]);
   const knownDocs = new Set(docItems.map((item) => item.key));
