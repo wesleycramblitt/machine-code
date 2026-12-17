@@ -32,6 +32,7 @@ import { readCachedMap } from "../../../map/deterministic.js";
 import type { FileHint } from "../../../map/suggest.js";
 import { getExternalMounts } from "../../../external/env.js";
 import { capFor } from "../../../context/preview.js";
+import { isDocPath } from "../../../docs.js";
 
 import { skillListItems, toolListItems, tokensForChars } from "../../tools.js";
 import { loadAvailability } from "../../../availability.js";
@@ -213,13 +214,15 @@ export function renderComposer(props: ComposerProps): ComposerFrame {
   }
   const knownFiles = new Set(fileItems.map((item) => item.key));
   // Paths that belong to other context sections; exclude from the file tab.
+  // Documentation files live under Docs regardless of their directory.
   const excludedFilePrefixes = [
     ".machine_code/issues/", ".machine_code/skills/", ".machine_code/tools/",
     ".machine_code/scripts/", ".machine_code/references/",
-    "docs/", "node_modules/", ".git/",
+    "node_modules/", ".git/",
   ];
   for (const file of cachedMap?.files ?? []) {
     if (excludedFilePrefixes.some((prefix) => file.path.startsWith(prefix))) continue;
+    if (isDocPath(file.path)) continue;
     const key = `file:${file.path}`;
     if (knownFiles.has(key)) continue;
     const hint = suggestedFiles.get(file.path);
@@ -299,7 +302,9 @@ export function renderComposer(props: ComposerProps): ComposerFrame {
   const docItems: ContextPanelItem[] = itemsFor(["docs"]);
   const knownDocs = new Set(docItems.map((item) => item.key));
   for (const file of cachedMap?.files ?? []) {
-    if (!file.path.startsWith("docs/")) continue;
+    // Docs are any text documentation file, not a `docs/` directory. The
+    // extension is shown so a .md reads differently from a .csv.
+    if (!isDocPath(file.path)) continue;
     const key = `docs:${file.path}`;
     if (knownDocs.has(key)) continue;
     let mtime = 0;
@@ -309,7 +314,7 @@ export function renderComposer(props: ComposerProps): ComposerFrame {
       // missing file: mtime 0 sinks it in the recent sort
     }
     docItems.push({
-      text: `${file.path} · available`,
+      text: `${file.path} · ${file.path.slice(file.path.lastIndexOf(".") + 1)} · available`,
       chars: file.bytes,
       exists: true,
       key,

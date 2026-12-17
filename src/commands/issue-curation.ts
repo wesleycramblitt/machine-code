@@ -3,8 +3,8 @@
  *
  * A deterministic gate for architect runs: checks that the run produced at
  * least one new, modified, or deleted file in the architect output paths
- * (.machine_code/issues/, docs/, references/). Issue changes are tracked in the run dir;
- * docs/references use a hard git check.
+ * (.machine_code/issues/, reference store, documentation files). Issue changes
+ * are tracked in the run dir; docs/references use a hard git check.
  */
 
 /**
@@ -30,15 +30,20 @@ import { join } from "node:path";
 import type { CommandSpec } from "./registry.js";
 import { layout } from "../paths.js";
 import { cyclicDepends, gateErrors, listIssues, type Issue } from "../plan/issues.js";
+import { isDocPath } from "../docs.js";
 import { overlapFootprints } from "../plan/overlap.js";
 
-const GIT_PATHS = ["docs/", "references/"];
+/** Files outside the issue tree that satisfy curation: the reference store
+ * and any documentation file (discovered by extension — see src/docs.ts). */
+function isCurationPath(path: string): boolean {
+  return path.startsWith("references/") || isDocPath(path);
+}
 const ISSUE_PREFIX = ".machine_code/issues/";
 
 export const issueCurationVerifyCommand: CommandSpec = {
   name: "issue-curation:verify",
   description:
-    "Verify that an architect run produced at least one new, modified, or deleted file in .machine_code/issues/, docs/, or references/. " +
+    "Verify that an architect run produced at least one new, modified, or deleted file in .machine_code/issues/, the reference store, or a documentation file. " +
     "Exit 0 if changes exist, 1 if nothing was created, changed, or deleted.",
   binary: "git",
   args: () => [],
@@ -71,9 +76,12 @@ export const issueCurationVerifyCommand: CommandSpec = {
           return "";
         }
       };
-      const untracked = gitOut(["ls-files", "--others", "--exclude-standard", ...GIT_PATHS]);
-      const staged = gitOut(["diff", "--cached", "--name-only", "--diff-filter=ACMRD", "--", ...GIT_PATHS]);
-      const unstaged = gitOut(["diff", "--name-only", "--diff-filter=ACMRD", "--", ...GIT_PATHS]);
+      // No pathspec: documentation now lives anywhere in the tree, so the
+      // changed set is filtered by predicate instead of by directory.
+      const pick = (out: string): string[] => out.split("\n").filter((f) => f && isCurationPath(f));
+      const untracked = pick(gitOut(["ls-files", "--others", "--exclude-standard"]));
+      const staged = pick(gitOut(["diff", "--cached", "--name-only", "--diff-filter=ACMRD"]));
+      const unstaged = pick(gitOut(["diff", "--name-only", "--diff-filter=ACMRD"]));
       // Files committed during the run (architect commit workflow). Compare
       // against the merge-base with origin/main so a sync merge commit does
       // not hide the branch's own changes; fall back to HEAD~1 offline.
@@ -92,11 +100,10 @@ export const issueCurationVerifyCommand: CommandSpec = {
         }
         committed = execFileSync("git", [
           "-C", gitRoot,
-          "diff", committedRange, "--name-only", "--diff-filter=ACMRD", "--", ...GIT_PATHS,
+          "diff", committedRange, "--name-only", "--diff-filter=ACMRD",
         ], { encoding: "utf8", timeout: 5_000, stdio: ["ignore", "pipe", "ignore"] }).trim()
           .split("\n")
-          .filter(Boolean)
-          .filter((f) => GIT_PATHS.some((p) => f.startsWith(p)));
+          .filter((f) => f && isCurationPath(f));
       } catch {
         // Single-commit repos have no HEAD~1; untracked/staged checks still work.
         committed = [];
@@ -104,9 +111,9 @@ export const issueCurationVerifyCommand: CommandSpec = {
 
       const all = [
         ...trackedIssues,
-        ...untracked.split("\n").filter(Boolean),
-        ...staged.split("\n").filter(Boolean),
-        ...unstaged.split("\n").filter(Boolean),
+        ...untracked,
+        ...staged,
+        ...unstaged,
         ...committed,
       ];
       const unique = [...new Set(all)].filter(Boolean);
@@ -143,7 +150,7 @@ export const issueCurationVerifyCommand: CommandSpec = {
 
       if (unique.length === 0) {
         return {
-          text: "issue-curation:verify failed — no new, modified, or deleted files in .machine_code/issues/, docs/, or references/",
+          text: "issue-curation:verify failed — no new, modified, or deleted files in .machine_code/issues/, the reference store, or a documentation file",
           isError: true,
         };
       }
