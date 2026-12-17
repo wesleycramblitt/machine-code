@@ -56,7 +56,7 @@ import { allServers, formatServerList, lspStatusForPaths, serverAvailable, serve
 
 import { fail, parseFlags, loadRuntime, type Runtime } from "./common.js";
 
-export function cmdInit(): number {
+export async function cmdInit(): Promise<number> {
   const l = layout();
   let problems = 0;
   process.stdout.write("machine_code init\n\nBase palette:\n");
@@ -152,6 +152,15 @@ export function cmdInit(): number {
   if (problems > 0) {
     process.stdout.write(`\n${problems} base CLI(s) missing; run: machine_code install\n`);
   }
+
+  // Set up the nested per-project repo (sibling on GitHub, local templates).
+  // Best-effort: a failure here never fails `init` — the parent is ready.
+  const { ensureMetaRepo, metaRepoInfo } = await import("../meta-repo.js");
+  const meta = await ensureMetaRepo(l);
+  const info = metaRepoInfo(l);
+  process.stdout.write(
+    `\nnested repo: ${meta.state === "synced" ? (info.remote ?? "github") : meta.state}${meta.reason ? ` (${meta.reason})` : ""}\n`,
+  );
   return 0;
 }
 

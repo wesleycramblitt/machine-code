@@ -19,13 +19,22 @@ import { cmdApprove, cmdPlan, cmdBuild, cmdDelete, cmdIssue } from "./cli/issues
 async function main(): Promise<void> {
   loadEnvFiles();
   const [command, ...rest] = process.argv.slice(2);
+  // Ensure the nested per-project repo exists. The marker short-circuits on
+  // later runs, so this only touches the network on first use. `init` does it
+  // itself (after writing policy.toml); help/version stay offline; the TUI
+  // bootstraps in runTui().
+  if (command && !["help", "--help", "-h", "version", "--version", "init", "tui"].includes(command)) {
+    const { ensureMetaRepo } = await import("./meta-repo.js");
+    const { layout } = await import("./paths.js");
+    await ensureMetaRepo(layout());
+  }
   let code: number;
   switch (command) {
     case "run":
       code = await cmdRun(rest);
       break;
     case "init":
-      code = cmdInit();
+      code = await cmdInit();
       break;
     case "install":
       code = await cmdInstall(rest);

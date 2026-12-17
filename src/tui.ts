@@ -111,6 +111,7 @@ import { artifactPath, listArtifacts, type ArtifactDef } from "./artifacts/regis
 import { readCachedMap, renderMapIndex, symbolCount } from "./map/deterministic.js";
 import { suggestHints, type FileHint } from "./map/suggest.js";
 import { cachedServerAvailable, warmServerAvailability } from "./lsp/index.js";
+import { ensureMetaRepo, metaRepoToken } from "./meta-repo.js";
 
 /* Terminal primitives live in ./tui/format.js; imported above. */
 
@@ -155,6 +156,12 @@ function mapStatusTokens(root: string): string[] {
 export async function runTui(): Promise<void> {
   const l = layout();
   mkdirSync(l.localDir, { recursive: true });
+
+  // Ensure the nested per-project repo exists. The marker short-circuits on
+  // later starts, so only first use touches the network. Compute the footer
+  // token here, never in draw().
+  const metaState = (await ensureMetaRepo(l)).state;
+  const configToken = metaRepoToken(metaState);
 
   // Fold fresh provider listings into the catalogue file so the model picker
   // reflects added/removed models without a manual refresh. Best-effort and
@@ -1679,6 +1686,9 @@ export async function runTui(): Promise<void> {
     }
 
     if (runDetailHeader && runCwd) header[1] = rightHeaderPath(cols, runCwd);
+
+    // Nested-repo tracking status rides with the other footer health tokens.
+    footerMapTokens = [...footerMapTokens, configToken];
 
     /* ------------------------------------------------------------ compose */
     if (s.searchMode) {
