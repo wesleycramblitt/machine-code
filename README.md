@@ -432,12 +432,12 @@ Two different contracts live here:
 
 - **`acceptance`** is the machine gate: named commands the runner executes.
   It proves the build/check passes; it cannot prove the change is the right
-  one. Features and bugs default to `script:build` when it exists; verified issues add `script:test`.
+  one. Features and bugs default to `gate:build` when gates.toml configures it; verified issues add `gate:test`.
 - **The prompt** is the semantic definition of done: observable behavior and
   constraints. `review: agent` asks an independent agent to judge that
   definition; `review: human` leaves the merge decision to a person.
 
-Acceptance commands name gates: the Makefile targets (`make:build`, `make:test`), spelled `script:build`/`script:test` in stored issues. They are argv vectors, never shell strings. A repo with no Makefile has no build/test gate surface: those gates pass with a warning (`skipped, no Makefile`) instead of failing. Other Makefile targets (`make:clean`) still run normally.
+Acceptance commands name gates: `gate:build` and `gate:test`, backed by `.machine_code/gates.toml` in the nested repo (values are shell text run with `sh -c` from the repo root). Stored `script:build`/`script:test` and `make:build`/`make:test` names normalize to them. A gate with no configured command has no gate surface: it passes with a warning (`skipped, no build command in gates.toml`) instead of failing.
 
 ### Scripts, gates, and verification modes
 
@@ -465,10 +465,12 @@ runs block until exit, and `background: true` starts a script detached,
 returning a process id to manage with the `process:list`,
 `process:logs`, `process:wait`, and `process:kill` commands — the same
 shape other coding agents use for long builds and generations. Scripts
-are not gates: acceptance gates are the repo-root Makefile targets
-(`make:build`, `make:test`, …), which stored `script:build`/`script:test`
-acceptance names normalize to. The runner executes gates after `finish`;
-models cannot run `make:*` mid-run.
+are not gates: acceptance gates are `gate:build`/`gate:test` from
+`.machine_code/gates.toml`, which stored `script:build`/`script:test`
+acceptance names normalize to. Scripts must be listed in
+`.machine_code/allowed_scripts.toml` (Trust) or allowed once from the
+composer; everything else is blocked. The runner executes gates after
+`finish`; models cannot run `gate:*` mid-run.
 
 An issue may also declare `post:` scripts — comma-separated
 `script:<name> [argv…]` entries the runner executes on the main checkout
@@ -504,9 +506,9 @@ blocked
 done
 ```
 
-After a successful merge, the runner validates `main` with the `make:build`
-gate (skipped with a warning when the repo has no Makefile). It never runs a
-`scripts/` command. The running TUI must be restarted.
+After a successful merge, the runner validates `main` with the `gate:build`
+gate (skipped with a warning when gates.toml configures no build). It never
+runs a `scripts/` command. The running TUI must be restarted.
 
 Direct engineer runs get the `clean-code` skill. Verified runs get
 `clean-code` plus `verified-testing`; the test skill is never injected into a

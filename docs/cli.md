@@ -218,17 +218,30 @@ module index over it in `src/map/modules.ts`. The CLI handler is
 ## Running scripts
 
 `scripts/` is the runnable command surface: an executable top-level
-script named `build.sh` becomes the `script:build` command, `test.sh` →
-`script:test`, and any custom name becomes `script:<name>`. The script's first
-comment line is its description. There is no manifest — the executable file is
-the configuration (see `src/commands/scripts.ts`). Scripts resolve from the
-HEAD repo root (the worktree copy never executes) and mutating roles
-(engineer, sudo) may run them with an argv vector. Acceptance gates are
-separate: they are the repo-root Makefile targets (`make:build`,
-`make:test`), which legacy `script:build`/`script:test` acceptance names
-normalize to, and only the runner runs them. If the repo has no Makefile,
-build and test gates pass with a warning (`skipped, no Makefile`) rather than
-failing; `make:clean` and other targets still run.
+script named `build.sh` becomes the `script:build` command, and any custom
+name becomes `script:<name>`. Discovery covers the common shells and
+interpreted languages (`.sh`, `.bash`, `.zsh`, `.ksh`, `.fish`, `.csh`,
+`.tcsh`, plus `.py`, `.js`, `.rb`, …). The script's first comment line is its
+description.
+
+Scripts are a trust surface. `.machine_code/allowed_scripts.toml` grants
+Trust to a path (the name derives from the filename) or to a named inline
+command; everything else is **blocked** by default. The composer's Scripts
+tab lists each script as `trusted`, `allow once`, or `block`; Space toggles
+`allow once` for that run only, and Trust is set by editing the config.
+
+A run executes the tree it is working in: the executed file and its cwd both
+live in the worktree, and the worktree copy must be byte-identical to the
+committed blob. An uncommitted script edit refuses to run with a
+commit-it-first message. Scripts export `MC_WORKTREE` (the run tree) and
+`MC_ROOT` (the main checkout).
+
+Acceptance gates are separate: `gate:build` and `gate:test` come from
+`.machine_code/gates.toml`, whose values are shell text run with `sh -c`
+from the repo root. Stored `script:build`/`script:test` and
+`make:build`/`make:test` names normalize to them. A gate with no configured
+command passes with a warning (`skipped, no <key> command in gates.toml`)
+rather than failing.
 
 ```bash
 scripts/build.sh        # npm run build (tsc + chmod dist/cli.js)
