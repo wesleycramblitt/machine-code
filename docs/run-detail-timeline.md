@@ -29,8 +29,8 @@ Grouping (`groupTimelineCalls`):
 - Commit/push/merge/main-build lifecycle events collapse into one
   expandable **Landed** block; the initial setup push is not a milestone.
 
-Model turns render as one quiet header (`◉ Model N`, the model name only when
-it is selected or changes, duration) followed by:
+Model turns render as one quiet header (`◉ Call N - <provider>/<model>`,
+duration) followed by:
 
 - **Thinking** (when recorded): one summary line when collapsed, full wrapped
   text when expanded or while streaming.

@@ -340,12 +340,11 @@ function renderModelCallBlock(
     runDir: string;
     expandedEvent: boolean;
     compact: boolean;
-    showModel: boolean;
     thinkingByCall: Map<string, ThinkingChunk[]>;
     subs?: SubSink;
   },
 ): void {
-  const { eventLines, cols, runDir, expandedEvent, thinkingByCall, subs, showModel } = opts;
+  const { eventLines, cols, runDir, expandedEvent, thinkingByCall, subs } = opts;
   const members = group.members.map((index) => ev[index]!);
   const select = members.find((event) => String(event.type) === "model_select");
   const request = members.find((event) => String(event.type) === "model_request");
@@ -353,24 +352,23 @@ function renderModelCallBlock(
   const time = String(members[0]!.t ?? "").slice(11, 19);
   const usage = (end?.usage ?? {}) as { totalTokens?: number; input?: number; output?: number };
   const modelLabel = modelLabelForGroup(group, ev);
-  const modelSuffix = showModel ? ` ${D}${trunc(modelLabel, Math.max(16, cols - 30))}${R}` : "";
+  const callLabel = `${B}${W}Call ${group.ordinal}${R} ${D}-${R} ${D}${trunc(modelLabel, Math.max(16, cols - 24))}${R}`;
   const duration =
     typeof end?.durationMs === "number" && end.durationMs > 0 ? ` ${D}${fmtDuration(end.durationMs)}${R}` : "";
-  // Quiet one-line model turn header: the model name stays visible when the
-  // model is selected or changes, but metrics and prompt internals move to
-  // expanded details.
+  // Quiet one-line model turn header: call number and model name stay
+  // visible, but metrics and prompt internals move to expanded details.
   if (end) {
     const stop = String(end.stopReason ?? "");
     const abnormal = stop && stop !== "stop" && stop !== "toolUse" && stop !== "tool_calls";
     eventLines.push(
-      ` ${GR}${time}${R} ${M}◉${R} ${B}${W}Model ${group.ordinal}${R}${modelSuffix}${duration}${abnormal ? ` ${statusColor(stop)}${stop}${R}` : ""}`,
+      ` ${GR}${time}${R} ${M}◉${R} ${callLabel}${duration}${abnormal ? ` ${statusColor(stop)}${stop}${R}` : ""}`,
     );
   } else if (select?.error) {
-    eventLines.push(` ${GR}${time}${R} ${RED}◉ Model ${group.ordinal} selection failed: ${String(select.error)}${R}`);
+    eventLines.push(` ${GR}${time}${R} ${RED}◉ Call ${group.ordinal} selection failed: ${String(select.error)}${R}`);
     return;
   } else {
     eventLines.push(
-      ` ${GR}${time}${R} ${M}◌${R} ${B}${W}Model ${group.ordinal}${R}${modelSuffix} ${Y}streaming…${streamDots()}${R}`,
+      ` ${GR}${time}${R} ${M}◌${R} ${callLabel} ${Y}streaming…${streamDots()}${R}`,
     );
   }
 
@@ -1185,7 +1183,6 @@ export function renderRunDetail(props: RunDetailProps): RunDetailFrame {
       // files) record their line spans here so the cursor maps back to the
       // sub-section's toggle key; space on a sub-section toggles only it.
       const subList: Array<{ key: string; start: number; end: number }> = [];
-      let previousModel = "";
       for (let gi = 0; gi < groups.length; gi++) {
         const group = groups[gi]!;
         // Rhythm: exactly one blank line between blocks, none inside. The
@@ -1207,10 +1204,7 @@ export function renderRunDetail(props: RunDetailProps): RunDetailFrame {
             expanded,
             record: (key, start, end) => subList.push({ key, start, end }),
           };
-          const label = modelLabelForGroup(group, ev);
-          const showModel = label !== previousModel;
-          previousModel = label;
-          renderModelCallBlock(group, ev, { eventLines, cols, runDir: detail.dir, expandedEvent, compact, showModel, thinkingByCall, subs });
+          renderModelCallBlock(group, ev, { eventLines, cols, runDir: detail.dir, expandedEvent, compact, thinkingByCall, subs });
           spans.push({ start, end: eventLines.length, rep: group.first, band: start, expanded: expandedEvent });
           continue;
         }
