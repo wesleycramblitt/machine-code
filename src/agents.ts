@@ -10,7 +10,7 @@
  * write paths.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { CoreToolName } from "./tools/index.js";
 import type { Layout } from "./paths.js";
 import {
@@ -120,6 +120,9 @@ interface RoleData {
   weights?: Record<string, unknown>;
   /** Per-skill context-mode preset table: `[skills] clean-code = "include"`. */
   skills?: Record<string, unknown>;
+  /** Restrict the role to named checkouts (matched on the repo directory
+   *  name). Empty or absent means every repo. */
+  only_repos?: unknown;
 }
 
 
@@ -180,7 +183,40 @@ function asAxisMap(obj: unknown, key: string): Record<string, number> | undefine
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+/** Checkout root for the running process: walk up from cwd to the first
+ *  directory carrying a `.git` file or directory. */
+function repoRootFrom(start: string): string {
+  let dir = start;
+  for (;;) {
+    if (existsSync(join(dir, ".git"))) return dir;
+    const up = dirname(dir);
+    if (up === dir) return start;
+    dir = up;
+  }
+}
+
+/** Project-local roles: `only_repos` lists project names - the checkout
+ *  directory name or the package name in package.json, compared with `-`/`_`
+ *  normalized away. Empty means the role is present in every repo. */
+function roleInRepo(role: RoleData, repoRoot: string): boolean {
+  const only = strings(role.only_repos);
+  if (only.length === 0) return true;
+  const identities = new Set<string>([basename(repoRoot)]);
+  try {
+    const pkg = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")) as { name?: unknown };
+    if (typeof pkg.name === "string" && pkg.name) identities.add(pkg.name);
+  } catch {
+    // No package.json: the directory name is the identity.
+  }
+  const norm = (value: string): string => value.replace(/[_-]/g, "").toLowerCase();
+  const wanted = new Set(only.map(norm));
+  return [...identities].some((identity) => wanted.has(norm(identity)));
+}
+
+const CURRENT_REPO_ROOT = repoRootFrom(process.cwd());
+
 export const AGENT_NAMES: readonly string[] = Object.entries(agentsData().roles)
+  .filter(([, role]) => roleInRepo(role, CURRENT_REPO_ROOT))
   .sort(([a, ra], [b, rb]) => roleOrder(ra) - roleOrder(rb) || (a < b ? -1 : 1))
   .map(([name]) => name);
 

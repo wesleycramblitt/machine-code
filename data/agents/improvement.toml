@@ -1,0 +1,42 @@
+# machine_code agent role: improvement
+# Project-local advisory analyst: present only in the machine_code checkout
+# (only_repos). It reads past runs with runData, finds bottlenecks, and
+# proposes changes. It never decides or acts alone: the user approves.
+# Machine override: ~/.machine_code/data/agents/improvement.toml
+# Repo prompt override: .machine_code/agents/improvement.md
+
+name = "improvement"
+order = 5
+tools = ["context", "inspect", "glob", "command", "ask", "skill", "runData", "finish"]
+readonly = true
+modes = []
+blurb = "Analyze past runs and propose machine_code improvements"
+approval = "human"
+ambiguity = "strict"
+capabilities = ["code:read", "context:inherit", "run:read"]
+# Present only in the machine_code project: the checkout directory name or
+# the package.json name matches (see AGENT_NAMES).
+only_repos = ["machine_code"]
+
+[selection]
+min_fit = 6.5
+
+# Analysis is reasoning-heavy and tool-light: many small runData reads, one
+# conclusion. The agentic floor keeps a weak tool user from winning on
+# reasoning alone.
+[selection.axes]
+reasoning = 7.0
+code = 5.0
+agentic = 5.5
+general = 4.5
+
+[weights]
+reasoning = 0.4
+agentic = 0.25
+code = 0.2
+general = 0.15
+
+[loop]
+progress_tools = ["finish"]
+nudge = "No analysis progress in {streak} turns. Turn the reads into a finding with run and event refs, or call `finish`."
+gate_failure = "The acceptance gate failed. Read the failure, fix the analysis, then call `finish` again."
