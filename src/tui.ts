@@ -868,7 +868,6 @@ export async function runTui(): Promise<void> {
       const budget = contextBudget(
         modelState.model.context,
         previewPolicy.expectedOutputTokens,
-        modelState.machine?.context.maxChars,
       );
       args.push("--context-budget", String(budget.inputChars));
     }

@@ -675,9 +675,8 @@ exactly the context curated in the composer plus the always-on indexes. There
 is no automatic preload, dependency expansion, inferred verification list, or hidden
 note scoring: the model
 reads, searches, or expands a symbol when it needs more. Context is assembled
-in priority order and capped by `[context] max_chars` (default 64000 chars,
-about 16k tokens): a 1M-token model does not get a 1M-token prompt. Raise it in
-`~/.machine_code/config.toml` to use more. A single
+in priority order and capped at 90% of the selected model's context window, so
+a 1M-token model gets a working set that scales with it. A single
 oversized tool result is truncated to 24k chars in the prompt (the run
 transcript keeps the full text). If the prompt exceeds the budget, the run
 records a warning and names the omitted or truncated sources; the pre-run

@@ -58,27 +58,31 @@ export interface ContextBudget {
 }
 
 /**
+ * Default share of the context window a request may occupy. The budget scales
+ * with the model: a 1M-token model gets room to keep its working set, while the
+ * remaining share stays free for the response and provider overhead.
+ */
+export const DEFAULT_INPUT_SHARE = 0.9;
+
+/**
  * Input budget for one request. `expectedOutputTokens` is the role's expected
  * response, not the model's maximum. A model that supports 384k output does
  * not need 384k reserved when the run asks for 2k.
  *
- * `maxInputChars` is the configured ceiling (`[context] max_chars`). The
- * context window is an upper bound, not a target: a 1M-token model must not
- * allocate a 1M-token prompt when the repo config asks for a much smaller
- * working set. The ceiling wins whenever it is lower.
+ * The budget scales with the model window, capped at `DEFAULT_INPUT_SHARE` of
+ * it: a 1M-token model gets room to keep its working set, a small model keeps
+ * its smaller window. The window is an upper bound, never a target.
  */
 export function contextBudget(
   contextWindowTokens: number,
   expectedOutputTokens: number,
-  maxInputChars?: number,
 ): ContextBudget {
   const window = Math.max(8_000, Math.floor(contextWindowTokens));
   const reserve = Math.max(MIN_OUTPUT_RESERVE, Math.floor(expectedOutputTokens)) + PROVIDER_RESERVE;
   const windowInputTokens = Math.max(4_000, window - reserve);
-  const ceilingChars = maxInputChars && maxInputChars > 0 ? Math.floor(maxInputChars) : Number.POSITIVE_INFINITY;
-  const ceilingTokens = Number.isFinite(ceilingChars) ? Math.floor(ceilingChars / CHARS_PER_TOKEN) : Number.POSITIVE_INFINITY;
-  const inputTokens = Math.max(1_000, Math.min(windowInputTokens, ceilingTokens));
-  const inputChars = Math.min(inputTokens * CHARS_PER_TOKEN, ceilingChars);
+  const shareTokens = Math.max(1_000, Math.floor(window * DEFAULT_INPUT_SHARE));
+  const inputTokens = Math.max(1_000, Math.min(windowInputTokens, shareTokens));
+  const inputChars = inputTokens * CHARS_PER_TOKEN;
   return {
     contextWindowTokens: window,
     outputReserveTokens: reserve,

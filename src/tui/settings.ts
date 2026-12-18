@@ -84,14 +84,6 @@ export function buildSettings(
       });
     }
     rows.push({
-      id: "context.maxChars",
-      section: "context",
-      label: "Context budget",
-      value: `${machine.context.maxChars.toLocaleString()} chars`,
-      file: configFile,
-      editable: false,
-    });
-    rows.push({
       id: "map.enabled",
       section: "map",
       label: "Repository map",

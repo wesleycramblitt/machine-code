@@ -1664,11 +1664,7 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
         const renderFor = async (row: CatalogueRow | null) => {
           const expectedOut = 16_000;
           const budget = row
-            ? contextBudget(
-                row.context,
-                expectedOut,
-                input.machine.context.maxChars,
-              )
+            ? contextBudget(row.context, expectedOut)
             : null;
           lastBudget = budget;
 

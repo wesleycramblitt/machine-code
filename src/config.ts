@@ -132,7 +132,7 @@ export interface MachineConfig {
     roots: string[];
   };
   /** Context assembly ([context]). */
-  context: {    maxChars: number;
+  context: {
     docsIndex?: string;
     /** Budget proportions for all context (shares sum to 1.0 of total). */
     budget: {
@@ -326,7 +326,6 @@ export function loadMachineConfig(layout: Layout): MachineConfig {
     },
     agents,
     context: {
-      maxChars: asNumber(contextRaw.max_chars) ?? 64_000,
       // No docs index is injected by default. Repo facts come from
       // code doc headers and the live map; external material lives in the
       // reference store. An explicit docs_index still wins.

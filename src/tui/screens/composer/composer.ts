@@ -565,7 +565,6 @@ export function renderComposer(props: ComposerProps): ComposerFrame {
     ? contextBudget(
         preview.model.context,
         previewPolicy.expectedOutputTokens,
-        preview.machine?.context.maxChars,
       ).inputChars
     : undefined;
   const usedChars = contextTokens * 4;

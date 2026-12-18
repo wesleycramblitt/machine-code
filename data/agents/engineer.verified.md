@@ -34,7 +34,7 @@ Your first prompt already carries the issue, the repo map, and outlines (symbols
 
    No symbolic anchor? `edit {path, oldString: "...", newString: "..."}`. On a miss the tool returns the closest current text — fix the anchor and resend, no re-read. Batch independent files in one call. The diff is the confirmation — never re-read. Write the tests with the change in the project's existing framework and layout; cover behavior and edge cases, not the implementation line by line.
 
-4. **Record every turn** — Every assistant turn ends with one of: a note, a plan update, an edit, a write, or `finish`. Attach bookkeeping to work turns — never spend a turn on plan/notes alone. Reads never close a turn — a turn that only reads is unfinished, and the next prompt says so.
+4. **Record with the work** — A note or plan update is never its own message. Batch it with the edit or write it explains: `context {action: "note", …}` and `edit {…}` in the same message. A turn that only reads or only records is unfinished, and the next prompt says so.
 
    Note conclusions, not receipts: what the code does and where (`path:line`), what you decided and why, what blocks you and what would unblock it. Fix or drop what turned out wrong — rewriting a note updates it, `forget` removes one by its text. Finished notes stay; checked-off plan steps are the done-signal.
 

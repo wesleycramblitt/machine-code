@@ -580,7 +580,6 @@ export async function cmdPack(argv: string[]): Promise<number> {
   const budget = contextBudget(
     row.context || row.capabilities.contextWindow,
     agentDefObj.expectedOutputTokens,
-    machine.context.maxChars,
   );
   const bundle = await assembleContext({
     layout: l,

@@ -70,13 +70,20 @@ export function evidenceHandle(call: Pick<RetainedCall, "tool" | "params">): str
 }
 
 /** Full-file bodies and slices are specifics; outlines, symbol searches, and
- *  issue reads are broad knowledge that stays even when it is old. */
-function isSpecificCall(call: RetainedCall): boolean {
-  if (call.tool !== "inspect") return false;
+ *  issue reads are broad knowledge that stays even when it is old. A
+ *  whole-file body is the least information-dense answer (the symbols block
+ *  already names the file and its symbols), so it is evicted before a slice or
+ *  a symbol body. */
+function evidenceRank(call: RetainedCall): 0 | 1 | 2 {
+  if (call.tool !== "inspect") return 0;
   const params = call.params as { query?: unknown; symbol?: unknown; detail?: unknown };
-  if (params.symbol !== undefined || params.detail !== undefined) return false;
+  if (typeof params.detail === "string" && params.detail === "outline") return 0;
+  if (params.symbol !== undefined) return 1;
   const query = typeof params.query === "string" ? params.query : "";
-  return query.includes("/") || query.includes(":");
+  if (query.includes(":")) return 1;
+  // A bare file name ("g0.json") is still a whole-file read, not a keyword.
+  if (query.includes("/") || /\.[A-Za-z0-9_]+$/.test(query)) return 2;
+  return 0;
 }
 
 function callLabel(call: RetainedCall): string {
@@ -201,12 +208,17 @@ export async function buildEvidence(input: EvidenceInput): Promise<BuiltEvidence
     return typeof path === "string" && (input.pinnedPaths ?? []).some((p) => path.startsWith(p));
   };
   // Files this run is changing lead, then broad knowledge (outlines, symbol
-  // searches, issue reads), then specifics newest-first. An over-budget run
-  // sheds the oldest incidental bodies, never the file under edit.
+  // searches, issue reads), then slices and symbol bodies, then whole-file
+  // bodies: an over-budget run sheds the least information-dense answer
+  // first, and never the file under edit.
   const pinnedCalls = input.retained.filter(pinned);
-  const broad = input.retained.filter((call) => !pinned(call) && !isSpecificCall(call));
-  const specific = input.retained.filter((call) => !pinned(call) && isSpecificCall(call));
-  const ordered = [...pinnedCalls, ...broad, ...specific];
+  const rest = input.retained.filter((call) => !pinned(call));
+  const ordered = [
+    ...pinnedCalls,
+    ...rest.filter((call) => evidenceRank(call) === 0),
+    ...rest.filter((call) => evidenceRank(call) === 1),
+    ...rest.filter((call) => evidenceRank(call) === 2),
+  ];
 
   for (const call of ordered) {
     if (input.keptIds.has(call.id)) continue;

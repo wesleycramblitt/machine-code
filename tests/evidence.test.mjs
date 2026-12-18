@@ -263,6 +263,34 @@ describe("buildEvidence", () => {
     }
   });
 
+  it("evicts whole-file bodies before slices and outlines", async () => {
+    const root = makeRepo();
+    try {
+      writeFileSync(join(root, "big.ts"), "x".repeat(5_000));
+      const inspect = inspectTool({ root, processes: undefined });
+      const retained = [
+        { id: "c3", tool: "inspect", params: { query: "big.ts" }, turn: 3 },
+        { id: "c2", tool: "inspect", params: { query: "a.ts:1-1" }, turn: 2 },
+        { id: "c1", tool: "inspect", params: { query: "b.ts", detail: "outline" }, turn: 1 },
+      ];
+      const out = await buildEvidence({
+        retained,
+        inspect,
+        diff: async () => "",
+        keptIds: new Set(),
+        maxChars: 400,
+      });
+      const queries = out.messages
+        .filter((m) => m.role === "assistant")
+        .flatMap((m) => m.content.map((b) => b.arguments.query));
+      assert.ok(queries.includes("a.ts:1-1"), "expected the slice to be served");
+      assert.ok(!queries.includes("big.ts"), "expected the whole-file body to be withheld first");
+      assert.match(out.text, new RegExp(evidenceHandle(retained[0])));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("honours pruned handles", async () => {
     const root = makeRepo();
     try {

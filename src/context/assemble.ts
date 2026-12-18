@@ -310,7 +310,7 @@ function skillBody(layout: Layout, name: string): { path: string; text: string }
 export async function assembleContext(input: AssembleInput): Promise<ContextBundle> {
   const { layout, machine } = input;
   const fileRoot = input.fileRoot ?? layout.repoRoot;
-  const budget = Math.max(1024, input.budgetChars ?? machine.context.maxChars ?? DEFAULT_CONTEXT_BUDGET);
+  const budget = Math.max(1024, input.budgetChars ?? DEFAULT_CONTEXT_BUDGET);
   const pending: Pending[] = [];
   const externalScanWarnings: string[] = [];
 

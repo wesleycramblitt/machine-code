@@ -74,7 +74,7 @@ export function progressNudge(streak: number, loop: AgentLoopConfig): string {
   return (
     `${streak} turn${streak === 1 ? "" : "s"} since the last material action. ` +
     `Advance the work now: ${advance}. ` +
-    `Notes and reads are bookkeeping — they do not count as progress.`
+    `Reads are bookkeeping. A note is not a turn either: carry it in the same message as the edit it explains.`
   );
 }
 
