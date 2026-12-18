@@ -39,7 +39,7 @@ function baseRun(agent, item) {
   return {
     agent,
     approval: "human",
-    ambiguity: "precise",
+    ambiguity: "ambiguous",
     tier: "paid",
     minFit: null,
     floors: "role",

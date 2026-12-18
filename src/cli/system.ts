@@ -595,5 +595,4 @@ export function cmdConfig(argv: string[]): number {
   fail("usage: machine_code config [paths|show|edit [machine|catalogue|tools|scripts|gates|rules|path]]");
 }
 
-/* --------------------------------------------------------------- correction */
 

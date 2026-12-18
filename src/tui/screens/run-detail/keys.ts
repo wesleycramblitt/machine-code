@@ -2,7 +2,7 @@
  * machine_code — run detail keys.
  *
  * Section navigation, timeline expand/follow/verbosity, process
- * follow/open/kill, related-run opening, answer/interrupt/correct/fork,
+ * follow/open/kill, related-run opening, answer/interrupt/fork,
  * issue approval, and delete. Returns true when consumed.
  *
  * In the timeline, j/k move the cursor line by line over every rendered
@@ -140,7 +140,6 @@ export function handleRunKeys(s: TuiState, ctx: KeyServices, data: string): bool
   }
   if (data === "a") { ctx.answerRun(detail.summary); ctx.draw(); return true; }
   if (data === "i") { ctx.interrupt(detail.summary); ctx.draw(); return true; }
-  if (data === "c") { ctx.startCorrect(detail.summary); ctx.draw(); return true; }
   if (data === "p") { ctx.startPrompt(detail.summary); ctx.draw(); return true; }
   // Answer-only key for question runs: jump straight to the overview, where
   // the answer block is shown.

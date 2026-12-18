@@ -11,7 +11,7 @@ import { layout } from "../paths.js";
 import { pick } from "../select.js";
 
 import { listAllRuns, readRun, reconcileRun } from "../state/runs.js";
-import { readInbox, latestUnansweredQuestion } from "../state/question.js";
+import { readInbox, pendingQuestions } from "../state/question.js";
 import { summarizeRun, readStateView } from "../state/outcome.js";
 import { isTimelineEvent } from "../tui/timeline.js";
 import { AGENT_NAMES, agentDef } from "../agents.js";
@@ -274,11 +274,12 @@ export function cmdShow(argv: string[]): number {
   const thinking = thinkingChunks(run.events);
   const calls = modelCallMetrics(run.events);
   const touched = touchedPaths(run.events);
-  const changes = s.worktree ? changesFor(s.worktree) : null;
-  const pending = latestUnansweredQuestion(
+  const changes = s.worktree ? changesFor(s.worktree, undefined, { stats: true }) : null;
+  const pendingBatch = pendingQuestions(
     run.events.filter((event) => event.type === "question") as Array<{ questionId?: string; text?: string }>,
     readInbox(runDir),
   );
+  const pending = pendingBatch[0] ?? null;
   const firstModel = run.events.find((event) => event.type === "model_select" && !event.error);
   const lastModel = [...run.events].reverse().find((event) => event.type === "model_select" && !event.error);
   const lastActivity = [...run.events].reverse().find((event) => event.type === "tool_call_start" || event.type === "model_call_end");
@@ -304,6 +305,7 @@ export function cmdShow(argv: string[]): number {
         touched,
         changes,
         pendingQuestion: pending ?? null,
+        pendingCount: pendingBatch.length,
         model: firstModel?.key ?? null,
         lastModel: lastModel?.key ?? null,
         lastActivity: lastActivity ?? null,
@@ -348,7 +350,11 @@ export function cmdShow(argv: string[]): number {
   if (s.parentRunId) process.stdout.write(`  parent   ${s.parentRunId}\n`);
   if (s.worktree) process.stdout.write(`  worktree ${s.worktree}\n`);
   if (s.error) process.stdout.write(`  error    ${s.error}\n`);
-  if (pending) process.stdout.write(`  \x1b[33m? AWAITING INPUT\x1b[0m ${pending.text ?? ""}\n`);
+  if (pending) {
+    process.stdout.write(
+      `  \x1b[33m? AWAITING INPUT\x1b[0m${pendingBatch.length > 1 ? ` (${pendingBatch.length} questions)` : ""} ${pending.text ?? ""}\n`,
+    );
+  }
   process.stdout.write(`\nsummary\n${outcome.split("\n").map((line) => `  ${line}`).join("\n")}\n`);
   if (s.status === "completed" && s.finalText && s.finalText.trim()) {
     process.stdout.write(`\nfinal\n${s.finalText.trim().split("\n").map((line) => `  ${line}`).join("\n")}\n`);

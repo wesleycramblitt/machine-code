@@ -25,11 +25,20 @@ import type { ForkedRunSettings } from "./fork.js";
 import type { ModelPickerEntry } from "./format.js";
 
 export type Page = "runs" | "models" | "spend" | "settings";
-export type Screen = "list" | "run" | "newrun" | "newissue" | "answer" | "correct" | "prompt" | "model" | "delete" | "issue" | "orchestrate";
+export type Screen = "list" | "run" | "newrun" | "newissue" | "answer" | "prompt" | "model" | "delete" | "issue" | "orchestrate";
 /** Runs list repo scope: every known repo, or the TUI cwd only. */
 export type RunsRepoScope = "all" | "cwd";
 
 export type NewRunState = ForkedRunSettings;
+
+/** One question of a pending ask batch, as the answer screen edits it. */
+export interface AnswerQuestionState {
+  questionId: string;
+  header: string;
+  text: string;
+  options: string[];
+  why?: string;
+}
 
 export const ISSUE_KIND_CYCLE = ["ideas", "features", "bugs", "references"] as const;
 export const ISSUE_PRIORITY_CYCLE = ["low", "medium", "high"] as const;
@@ -249,10 +258,19 @@ export interface TuiState {
   answerText: string;
   answerQuestionId: string;
   answerOptions: string[];
+  /** Questions in the current ask batch, in batch order. */
+  answerQuestions: AnswerQuestionState[];
+  /** Draft answer per question, indexed like answerQuestions. */
+  answerTexts: string[];
+  /** Active question tab. */
+  answerIndex: number;
+  /** Detailed plan attached to the ask, shown above the questions. */
+  answerPlan: string;
+  /** Typing into the active answer (p enters, Esc leaves). */
+  answerInsert: boolean;
+  /** `:` was pressed; the next key is a command (`!` submits). */
+  answerColon: boolean;
   answerScroll: number;
-  answerPage: number;
-  answerOverflow: boolean;
-  correctText: string;
   /** Prompt text typed on the prompt-injection screen. */
   promptText: string;
   searchMode: boolean;
@@ -330,7 +348,7 @@ export function createTuiState(repoRoot: string): TuiState {
     newrun: {
       agent: "architect",
       approval: "human",
-      ambiguity: "precise",
+      ambiguity: "ambiguous",
       tier: "paid",
       tier2: "none",
       minFit: undefined,
@@ -397,10 +415,13 @@ export function createTuiState(repoRoot: string): TuiState {
     answerText: "",
     answerQuestionId: "",
     answerOptions: [],
+    answerQuestions: [],
+    answerTexts: [],
+    answerIndex: 0,
+    answerPlan: "",
+    answerInsert: false,
+    answerColon: false,
     answerScroll: 0,
-    answerPage: 10,
-    answerOverflow: false,
-    correctText: "",
     promptText: "",
     searchMode: false,
     searchText: "",

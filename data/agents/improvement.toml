@@ -12,7 +12,7 @@ readonly = true
 modes = []
 blurb = "Analyze past runs and propose machine_code improvements"
 approval = "human"
-ambiguity = "strict"
+ambiguity = "plan"
 capabilities = ["code:read", "context:inherit", "run:read"]
 # Present only in the machine_code project: the checkout directory name or
 # the package.json name matches (see AGENT_NAMES).

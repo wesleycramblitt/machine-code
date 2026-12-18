@@ -55,7 +55,7 @@ export function renderHeader(props: HeaderProps): HeaderFrame {
   const runDetailHeader = page === "runs" && screen === "run";
   const backHeader =
     runDetailHeader ||
-    (page === "runs" && (screen === "newrun" || screen === "newissue" || screen === "answer" || screen === "correct" || screen === "issue" || screen === "orchestrate")) ||
+    (page === "runs" && (screen === "newrun" || screen === "newissue" || screen === "answer" || screen === "issue" || screen === "orchestrate")) ||
     (page === "models" && screen === "model");
   // Tabs stay visible on every other screen. Runs and models replace the
   // blank separator with a live summary line; other pages keep the blank.

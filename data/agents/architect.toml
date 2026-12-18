@@ -9,7 +9,7 @@ readonly = true
 modes = []
 blurb = "Turn ideas into scoped features and bugs"
 approval = ""
-ambiguity = "strict"
+ambiguity = "plan"
 capabilities = ["code:read", "context:inherit", "run:read", "issue:write", "web:fetch"]
 allowed_paths = [".machine_code/"]
 

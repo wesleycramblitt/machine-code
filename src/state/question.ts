@@ -81,6 +81,18 @@ export interface QuestionLike {
   text?: string;
   options?: string[];
   t?: string;
+  /** Questions recorded by one ask call share this id. */
+  askId?: string;
+  /** Short tab label for a batched question. */
+  header?: string;
+  /** Why the question matters. */
+  why?: string;
+  /** Detailed plan the questions refer to, so the question text stays short. */
+  plan?: string;
+  /** 0-based position inside the ask batch. */
+  index?: number;
+  /** Size of the ask batch. */
+  total?: number;
 }
 
 export interface AnswerLike {
@@ -95,10 +107,35 @@ export function latestUnansweredQuestion<Q extends QuestionLike, A extends Answe
   questions: Q[],
   answers: A[],
 ): Q | null {
+  const pending = pendingQuestions(questions, answers);
+  return pending[pending.length - 1] ?? null;
+}
+
+/**
+ * Every unanswered question from the latest ask batch, in batch order.
+ * A batched ask records one question event per question with a shared
+ * askId; answering all of them is what releases the run. A legacy single
+ * question (no askId) returns just itself.
+ */
+export function pendingQuestions<Q extends QuestionLike, A extends AnswerLike>(
+  questions: Q[],
+  answers: A[],
+): Q[] {
   const answered = new Set(answers.map((a) => a.questionId).filter((v): v is string => typeof v === "string"));
-  for (let i = questions.length - 1; i >= 0; i--) {
-    const q = questions[i];
-    if (q && q.questionId && !answered.has(q.questionId)) return q;
-  }
-  return null;
+  const unanswered = questions.filter((q) => q.questionId && !answered.has(q.questionId));
+  const last = unanswered[unanswered.length - 1];
+  if (!last) return [];
+  if (!last.askId) return [last];
+  return unanswered
+    .filter((q) => q.askId === last.askId)
+    .sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+}
+
+/** Answers still missing after one inbox answer landed: used by `respond`
+ *  to tell the human how many batched questions remain. */
+export function remainingQuestions<Q extends QuestionLike, A extends AnswerLike>(
+  questions: Q[],
+  answers: A[],
+): number {
+  return pendingQuestions(questions, answers).length;
 }

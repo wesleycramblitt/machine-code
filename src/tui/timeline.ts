@@ -120,7 +120,7 @@ export function describeToolArgs(tool: string, args: Record<string, unknown> | n
     case "context":
       return [str(args.action) ?? "", str(args.text) ?? str(args.target) ?? str(args.id) ?? ""].filter(Boolean).join(" ");
     case "ask":
-      return str(args.question) ?? "";
+      return askSummary(args);
     case "artifact":
       return [str(args.action) ?? "", str(args.name) ?? str(args.kind) ?? ""].filter(Boolean).join(" ");
     case "skill":
@@ -167,6 +167,22 @@ function argValue(args: Record<string, unknown> | null | undefined, ...keys: str
     .filter((v) => typeof v === "string" || typeof v === "number")
     .join(" ")
     .trim();
+}
+
+/** Ask summary for the timeline: batched questions[0] plus a remainder count. */
+function askSummary(args: Record<string, unknown> | null | undefined): string {
+  if (!args) return "";
+  const batch = Array.isArray(args.questions)
+    ? args.questions
+        .map((entry) =>
+          entry && typeof entry === "object" && typeof (entry as { question?: unknown }).question === "string"
+            ? ((entry as { question: string }).question)
+            : "",
+        )
+        .filter((text) => text.trim().length > 0)
+    : [];
+  if (batch.length > 0) return batch.length === 1 ? batch[0]! : `${batch[0]} (+${batch.length - 1} more)`;
+  return typeof args.question === "string" ? args.question : "";
 }
 
 /**
@@ -228,7 +244,7 @@ export default function describeToolSentence(
       sentence = verb(`artifact ${argValue(args, "action")}`.trim(), "read artifact");
       break;
     case "ask":
-      sentence = verb(`asked: ${argValue(args, "question") || "…"}`, "ask");
+      sentence = verb(`asked: ${askSummary(args) || "…"}`, "ask");
       break;
     case "pr":
       sentence = verb(`pr ${argValue(args, "action")}`.trim(), "access pr");
@@ -391,7 +407,13 @@ export function describeToolBody(tool: string, args: Record<string, unknown> | n
       add("id", args.id ?? args.target);
       break;
     case "ask":
-      add("question", args.question);
+      if (Array.isArray(args.questions)) {
+        args.questions.forEach((entry, index) => {
+          if (entry && typeof entry === "object") add(`q${index + 1}`, (entry as Record<string, unknown>).question);
+        });
+      } else {
+        add("question", args.question);
+      }
       add("options", args.options);
       add("why", args.why);
       break;

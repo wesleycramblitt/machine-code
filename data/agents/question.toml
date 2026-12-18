@@ -8,7 +8,7 @@ readonly = true
 modes = []
 blurb = "Answer unbounded questions with repo and web access"
 approval = ""
-ambiguity = "precise"
+ambiguity = "ambiguous"
 # The one mutating ability is Idea creation, through the command tool
 # (`issue:create` with kind ideas). `idea:write` is narrower than issue:write;
 # this role cannot create or update features/bugs. No code:write: the question

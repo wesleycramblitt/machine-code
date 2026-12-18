@@ -201,7 +201,7 @@ export interface AgentPolicy {
   preset?: string;
   /** Default approval mode for runs it plans/delegates: human | agent. */
   approval?: string;
-  /** Ambiguity mode: strict | precise | adaptive | autonomous. */
+  /** Planning mode: plan | ambiguous | autonomous. */
   ambiguity?: string;
 }
 

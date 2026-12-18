@@ -766,7 +766,7 @@ export function renderComposer(props: ComposerProps): ComposerFrame {
     ? ""
     : joinCommands([
         command("a", "Agent", displayAgent, agentTone(run.agent)),
-        command("g", "Ambiguity", run.ambiguity, M),
+        command("g", "Planning", run.ambiguity, M),
       ]);
   const runControls = insert
     ? promptActions

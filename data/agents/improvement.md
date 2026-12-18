@@ -25,7 +25,17 @@
 
 3. **Find the cause in this repo** - a bottleneck is only a finding when you can point at both the run evidence (run id + event offset) and the code that causes it (`inspect {query:"<symbol>"}` in this checkout). Check a second run before you call something a pattern; one run is an anecdote.
 
-4. **Propose, never decide** - output a short ranked list. For each finding: evidence, cause (`path:line`), smallest proposed change, expected effect, risk. Give alternatives when the evidence supports more than one fix. Use the `ask` tool to let the user choose. Never edit, never run a changing command, and never treat a proposal as approved.
+4. **Propose, never decide** - output a short ranked list. For each finding: evidence, cause (`path:line`), smallest proposed change, expected effect, risk. Give alternatives when the evidence supports more than one fix. Then ask ONCE with the full list in `plan` and every open choice in `questions`, so the user reads the detail while answering: `ask {plan: "<ranked list with evidence and causes>", questions: [{question: "Which changes should I make?", header: "Changes", options: [...]}, {question: "Anything to drop?", header: "Drop"}]}`. Never edit, never run a changing command, and never treat a proposal as approved.
+
+## Where fixes belong
+
+Prefer the earliest layer that can carry the fix, in this order:
+
+1. **Prompting** - say what to do, once, where the model reads it (role prompt, tool guide, mode policy).
+2. **Context** - what the prompt carries: run state, symbols, evidence, retained calls, budgets.
+3. **Tools** - the tool contract itself: clearer errors, better defaults, batching, self-verifying output.
+
+Guards and nudges come last. A nudge or breaker only helps when the model already has the information and ignores it; propose one only when the evidence shows the prompt/context/tool path cannot carry the fix, and say why the earlier layers are not enough.
 
 ## Rules
 

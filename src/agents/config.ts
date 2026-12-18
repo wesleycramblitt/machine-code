@@ -4,7 +4,7 @@
  * Each agent role declares its own defaults (approval, ambiguity) in its TOML
  * file. Machine config, repo policy, and run flags layer on top.
  * Only two config fields exist: approval (human|agent) and ambiguity
- * (strict|precise|adaptive|autonomous).
+ * (plan|ambiguous|autonomous).
  */
 import type { AgentConfigOverrides } from "../config.js";
 import { agentDef, hasModePrompt, roleDefaultMode, roleDefaults as roleDefaultsData, roleModes, type AgentDef, type AgentName } from "../agents.js";
@@ -15,22 +15,37 @@ import type { CoreToolName } from "../tools/index.js";
 import { capabilitiesFor, type Capability } from "../policy/capabilities.js";
 
 export type ApprovalMode = "human" | "agent";
-export type AmbiguityMode = "strict" | "precise" | "adaptive" | "autonomous";
+
+/**
+ * How much planning and clarification happens before (and during) work.
+ *
+ * plan       clarify the whole plan, then implement the approved plan
+ * ambiguous  plan, but ask only where a decision is genuinely ambiguous
+ * autonomous plan and build without asking; record assumptions
+ */
+export type AmbiguityMode = "plan" | "ambiguous" | "autonomous";
 
 export interface AgentConfig {
   approval: ApprovalMode;
   ambiguity: AmbiguityMode;
 }
 
-const AMBIGUITIES: readonly AmbiguityMode[] = ["strict", "precise", "adaptive", "autonomous"];
+/** Canonical modes, in TUI cycle order. */
+export const AMBIGUITY_MODES: readonly AmbiguityMode[] = ["plan", "ambiguous", "autonomous"];
+
+/** Accept only a canonical mode; anything else (old run records included)
+ *  falls back to the role/current setting. */
+export function normalizeAmbiguity(value: unknown, fallback: AmbiguityMode = "ambiguous"): AmbiguityMode {
+  return typeof value === "string" && (AMBIGUITY_MODES as readonly string[]).includes(value)
+    ? (value as AmbiguityMode)
+    : fallback;
+}
 
 function roleDefaults(name: AgentName): AgentConfig {
   const raw = roleDefaultsData(name);
   return {
     approval: raw.approval === "agent" ? "agent" : "human",
-    ambiguity: (AMBIGUITIES as readonly string[]).includes(raw.ambiguity)
-      ? (raw.ambiguity as AmbiguityMode)
-      : "precise",
+    ambiguity: normalizeAmbiguity(raw.ambiguity),
   };
 }
 
@@ -54,14 +69,13 @@ export function resolveAgentConfig(input: ResolveInput): AgentConfig {
   for (const layer of layers) {
     if (!layer) continue;
     if (layer.approval === "human" || layer.approval === "agent") config.approval = layer.approval as ApprovalMode;
-    const a = layer.ambiguity as AmbiguityMode | undefined;
-    if (a && (AMBIGUITIES as readonly string[]).includes(a)) config.ambiguity = a;
+    if (layer.ambiguity !== undefined) config.ambiguity = normalizeAmbiguity(layer.ambiguity, config.ambiguity);
   }
 
   // Run-level overrides win over everything.
   if (input.runOverrides) {
     if (input.runOverrides.approval !== undefined) config.approval = input.runOverrides.approval;
-    if (input.runOverrides.ambiguity !== undefined) config.ambiguity = input.runOverrides.ambiguity;
+    if (input.runOverrides.ambiguity !== undefined) config.ambiguity = normalizeAmbiguity(input.runOverrides.ambiguity);
   }
   return config;
 }
@@ -75,23 +89,19 @@ function machineOverridesToConfig(o: AgentConfigOverrides | undefined): AgentCon
 /* ------------------------------------------------------------ ambiguity */
 
 const AMBIGUITY_PROMPTS: Record<AmbiguityMode, string> = {
-  strict:
-    "Ambiguity policy STRICT: read literally. Ask until every relevant ambiguity is resolved. Do not expand scope.",
-  precise:
-    "Ambiguity policy PRECISE: resolve low-impact gaps. Ask when a choice materially affects the work.",
-  adaptive:
-    "Ambiguity policy ADAPTIVE: use context and conventions. Ask on material risk; otherwise decide.",
+  plan:
+    "Ambiguity policy PLAN: before implementing, write the complete plan and clarify every open decision in ONE ask (the plan plus all questions batched); end that ask with an explicit approval question. Implement only the approved plan; do not expand scope.",
+  ambiguous:
+    "Ambiguity policy AMBIGUOUS: plan the work, but ask only when a decision materially changes scope, files, or acceptance. Record every other decision as an assumption, then implement.",
   autonomous:
     "Ambiguity policy AUTONOMOUS: infer intent. Do not ask. Choose the smallest defensible scope, record each assumption, and continue. Stop only when the task cannot proceed without an external fact.",
 };
 
 const AMBIGUITY_PROMPTS_NO_ASK: Record<AmbiguityMode, string> = {
-  strict:
-    "Ambiguity policy STRICT: read literally. If a relevant ambiguity blocks the work, stop and report it. Do not expand scope.",
-  precise:
-    "Ambiguity policy PRECISE: resolve low-impact gaps. If a choice materially affects the work, stop and report the question.",
-  adaptive:
-    "Ambiguity policy ADAPTIVE: use context and conventions. If a material risk remains, stop and report it.",
+  plan:
+    "Ambiguity policy PLAN: write the complete plan. If a decision blocks the work, stop and report the plan plus the open questions. Do not expand scope.",
+  ambiguous:
+    "Ambiguity policy AMBIGUOUS: plan the work. If a decision materially changes the work, stop and report it; otherwise record the assumption and implement.",
   autonomous:
     "Ambiguity policy AUTONOMOUS: infer intent. Do not ask. Choose the smallest defensible scope, record each assumption, and continue. Stop only when the task cannot proceed without an external fact.",
 };
@@ -100,7 +110,7 @@ export function ambiguityPrompt(mode: AmbiguityMode, askAvailable = true): strin
   return askAvailable ? AMBIGUITY_PROMPTS[mode] : AMBIGUITY_PROMPTS_NO_ASK[mode];
 }
 
-/** `ask` is available in strict/precise/adaptive — never in autonomous. */
+/** `ask` is available in both planning modes — never in autonomous. */
 export function askEnabled(config: AgentConfig): boolean {
   return config.ambiguity !== "autonomous";
 }
@@ -112,7 +122,7 @@ export function composePrompt(
   config: AgentConfig,
   tools: readonly CoreToolName[],
 ): string {
-  const ask = askEnabled(config);
+  const ask = askEnabled(config) && tools.includes("ask");
   return [
     def.prompt,
     "",

@@ -11,7 +11,7 @@ modes = ["direct", "verified"]
 default_mode = "direct"
 blurb = "plans + builds a feature/bug in one run"
 approval = "human"
-ambiguity = "precise"
+ambiguity = "ambiguous"
 capabilities = ["code:read", "context:inherit", "code:write", "run:read"]
 
 [mode.direct]

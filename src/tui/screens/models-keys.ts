@@ -5,7 +5,6 @@
  * List: move/fold/open, filter toggles (providers, free, coding), grouping
  * and sort cycles, `/` search. Returns true when the key was consumed.
  */
-import { CTRL_D, CTRL_U, HALF_PAGE } from "../format.js";
 import { loadCatalogue } from "../../catalogue/load.js";
 import { loadMachineConfig } from "../../config.js";
 import { loadAvailability, saveAvailability } from "../../availability.js";
@@ -19,8 +18,6 @@ import type { KeyServices } from "./keys.js";
 export function handleModelKeys(s: TuiState, ctx: KeyServices, data: string): boolean {
   if (data === "\x1b[A" || data === "k") { s.modelScroll = Math.max(0, s.modelScroll - 1); ctx.draw(); return true; }
   if (data === "\x1b[B" || data === "j") { s.modelScroll++; ctx.draw(); return true; }
-  if (data === CTRL_U) { s.modelScroll = Math.max(0, s.modelScroll - HALF_PAGE); ctx.draw(); return true; }
-  if (data === CTRL_D) { s.modelScroll += HALF_PAGE; ctx.draw(); return true; }
   if (data === "t") {
     const l = layout(ctx.repoRoot);
     const row = loadCatalogue(l.catalogueFile)?.models.find((entry) => entry.key === s.selectedModelKey);
@@ -53,12 +50,6 @@ export function handleModelsListKeys(s: TuiState, ctx: KeyServices, data: string
   if (data === "\x1b[A" || data === "k") { s.modelSel = Math.max(0, s.modelSel - 1); ctx.draw(); return true; }
   if (data === "\x1b[B" || data === "j") {
     s.modelSel = Math.min(Math.max(0, s.modelDisplay.length - 1), s.modelSel + 1);
-    ctx.draw();
-    return true;
-  }
-  if (data === CTRL_U) { s.modelSel = Math.max(0, s.modelSel - HALF_PAGE); ctx.draw(); return true; }
-  if (data === CTRL_D) {
-    s.modelSel = Math.min(Math.max(0, s.modelDisplay.length - 1), s.modelSel + HALF_PAGE);
     ctx.draw();
     return true;
   }

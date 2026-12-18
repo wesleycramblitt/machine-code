@@ -8,7 +8,7 @@ readonly = true
 modes = []
 blurb = "Turn source material into cited store bundles"
 approval = ""
-ambiguity = "precise"
+ambiguity = "ambiguous"
 capabilities = ["context:inherit", "run:read", "web:fetch", "reference:write"]
 allowed_paths = []
 

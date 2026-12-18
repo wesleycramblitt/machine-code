@@ -100,7 +100,7 @@ Usage:
                                     context. Engineer runs use an isolated worktree:
                                     [--item <slug>] [--base <ref>]
                                     Agent config overrides:
-                                     [--approval human|agent] [--ambiguity strict|precise|adaptive|autonomous]
+                                     [--approval human|agent] [--ambiguity plan|ambiguous|autonomous]
                                      [--tier paid|free|local] [--tier2 none|paid|free|local]
                                      tier2 is the fallback when tier one finds
                                      no eligible model; none disables it
@@ -169,7 +169,6 @@ Usage:
   machine_code tools add <name>     Add a reusable tool manifest
   machine_code tools show <name>    Show manifest and script
   machine_code config [paths|show|edit [machine|repo|catalogue|tools|scripts|gates]]
-  machine_code correct <run-id> "<correction>"  Interrupt and fork a corrective run
   machine_code log <run-id>         Print a run's summary and events
   machine_code status               List runs across projects
   machine_code resume <run-id>      Resume an interrupted/paused/awaiting run [--recreate]

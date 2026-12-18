@@ -2,10 +2,14 @@
  * machine_code — the `ask` tool: request user input mid-run.
  *
  * The seventh core tool. Suspending is a harness-owned state transition, not
- * model output: the tool records a `question` event, flips the run to
+ * model output: the tool records `question` events, flips the run to
  * `awaiting_input`, checkpoints the transcript, and waits on the run's inbox
- * for an answer. `machine_code respond` (or the TUI) appends it; the tool
- * returns the answer as its result in the SAME run.
+ * for answers. `machine_code respond` (or the TUI) appends them; the tool
+ * returns the answers as its result in the SAME run.
+ *
+ * One call may carry several questions plus the plan they refer to. Each
+ * question is its own event (shared askId), so the human tabs through them
+ * and answers all at once while reading the plan in the same screen.
  *
  * A pending question survives process death: the suspension checkpoint plus
  * the inbox answer let a resumed run reconstruct the exact tool result.
@@ -20,15 +24,52 @@ export interface AskContext {
   recorder: RunRecorder;
   /** Called before waiting so the pending ask is durably checkpointed. */
   suspend?: () => void;
+  /** The run's current plan, shown when the model does not pass one. */
+  currentPlan?: () => string | null;
+  /** Text of the model's latest assistant message, the last-resort context
+   *  when neither an explicit plan nor a run plan exists. */
+  lastMessageText?: () => string | null;
+  /** Resolved planning policy (plan | ambiguous | autonomous). */
+  policy?: string;
 }
 
-const AskParams = Type.Object({
-  question: Type.String({ description: "The clarification needed from the user." }),
-  options: Type.Optional(
-    Type.Array(Type.String(), { description: "Optional answer choices when the question is a selection." }),
-  ),
-  why: Type.Optional(Type.String({ description: "Why this ambiguity blocks progress." })),
+/** Plan text is context for the human, not a transcript: cap it so one ask
+ *  cannot balloon the event log. */
+const PLAN_MAX_CHARS = 20_000;
+
+const AskQuestionParams = Type.Object({
+  question: Type.String({ description: "One clarification needed from the user." }),
+  header: Type.Optional(Type.String({ description: "Short tab label (2-4 words), e.g. \"Tax rounding\"." })),
+  options: Type.Optional(Type.Array(Type.String(), { description: "Optional answer choices for this question." })),
+  why: Type.Optional(Type.String({ description: "Why this decision blocks or changes the work." })),
 });
+
+const AskParams = Type.Object({
+  question: Type.Optional(Type.String({ description: "Legacy single-question form. Omit when using questions." })),
+  options: Type.Optional(Type.Array(Type.String(), { description: "Options for the single-question form." })),
+  why: Type.Optional(Type.String({ description: "Why the single question blocks progress." })),
+  questions: Type.Optional(
+    Type.Array(AskQuestionParams, {
+      description:
+        "Several questions asked in ONE call. The user tabs through them and answers all at once. Prefer this over repeated single asks.",
+    }),
+  ),
+  plan: Type.Optional(
+    Type.String({
+      description:
+        "The detailed plan the questions refer to. Shown to the user while answering, so each question can stay short. Defaults to the run's current plan plus your latest analysis.",
+    }),
+  ),
+});
+
+type AskParamsValue = Static<typeof AskParams>;
+
+interface ResolvedQuestion {
+  text: string;
+  header?: string;
+  options?: string[];
+  why?: string;
+}
 
 function ok(text: string): AgentToolResult<undefined> {
   return { content: [{ type: "text", text }], details: undefined };
@@ -38,30 +79,108 @@ function fail(text: string): AgentToolResult<undefined> {
   return { content: [{ type: "text", text }], details: undefined, isError: true };
 }
 
+/** Legacy and batched forms in one list; batched wins when both are present. */
+function resolveQuestions(params: AskParamsValue): ResolvedQuestion[] {
+  const batch = (params.questions ?? [])
+    .filter((q) => q && typeof q.question === "string" && q.question.trim().length > 0)
+    .map((q) => ({
+      text: q.question.trim(),
+      ...(q.header?.trim() ? { header: q.header.trim() } : {}),
+      ...(q.options && q.options.length > 0 ? { options: q.options } : {}),
+      ...(q.why?.trim() ? { why: q.why.trim() } : {}),
+    }));
+  if (batch.length > 0) return batch;
+  if (typeof params.question === "string" && params.question.trim().length > 0) {
+    return [
+      {
+        text: params.question.trim(),
+        ...(params.options && params.options.length > 0 ? { options: params.options } : {}),
+        ...(params.why?.trim() ? { why: params.why.trim() } : {}),
+      },
+    ];
+  }
+  return [];
+}
+
+function flatten(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
 export function askTool(ctx: AskContext): AgentTool<typeof AskParams> {
+  const planMode = ctx.policy === "plan";
   return {
     name: "ask",
     label: "ask",
     description:
-      "Ask the user a clarifying question and WAIT for their answer. " +
+      "Ask the user one or more questions and WAIT for every answer. " +
+      (planMode
+        ? "PLAN MODE: before implementing, attach the complete plan in `plan` and put every open question in one `questions` call; implement only after the plan is approved. "
+        : "") +
       "Use when unresolved ambiguity materially affects the work. " +
       "The run enters awaiting_input until the user responds; do not use this for questions you can resolve yourself.",
     parameters: AskParams,
-    async execute(_toolCallId, params: Static<typeof AskParams>, signal) {
-      const questionId = crypto.randomUUID();
+    async execute(_toolCallId, params, signal) {
+      const questions = resolveQuestions(params);
+      if (questions.length === 0) {
+        return fail("ask needs at least one question (question, or a non-empty questions list)");
+      }
+      const suppliedPlan = typeof params.plan === "string" ? params.plan.trim() : "";
+      const planFor = (): string => {
+        if (suppliedPlan) return suppliedPlan;
+        // No explicit plan: show the run plan AND the analysis just written,
+        // because the checklist alone is often too thin to answer from.
+        const parts: string[] = [];
+        const runPlan = ctx.currentPlan?.()?.trim();
+        if (runPlan) parts.push(runPlan);
+        const message = ctx.lastMessageText?.()?.trim();
+        if (message && message !== runPlan) parts.push(message);
+        return parts.join("\n\n");
+      };
+      const plan = planFor().slice(0, PLAN_MAX_CHARS);
+      const askId = crypto.randomUUID();
+      const batched = questions.length > 1;
+      const pending = questions.map((q, index) => ({
+        ...q,
+        questionId: crypto.randomUUID(),
+        index,
+      }));
+
       ctx.recorder.setStatus("awaiting_input", "ask");
-      ctx.recorder.event("question", {
-        questionId,
-        text: params.question,
-        ...(params.options ? { options: params.options } : {}),
-        ...(params.why ? { why: params.why } : {}),
-      });
+      for (const q of pending) {
+        ctx.recorder.event("question", {
+          questionId: q.questionId,
+          // A single question keeps the legacy event shape; a batch groups
+          // its questions so the answer screen can tab through them.
+          ...(batched ? { askId, index: q.index, total: pending.length } : {}),
+          ...(q.header ? { header: q.header } : {}),
+          text: q.text,
+          ...(q.options ? { options: q.options } : {}),
+          ...(q.why ? { why: q.why } : {}),
+          ...(plan ? { plan } : {}),
+        });
+      }
       try {
         ctx.suspend?.();
-        const answer = await waitForAnswer(ctx.runDir, questionId, signal);
-        ctx.recorder.event("answer", { questionId, text: answer.text, source: answer.source });
+        const answers = await Promise.all(
+          pending.map((q) => waitForAnswer(ctx.runDir, q.questionId, signal)),
+        );
+        for (const [index, answer] of answers.entries()) {
+          ctx.recorder.event("answer", {
+            questionId: pending[index]!.questionId,
+            text: answer.text,
+            source: answer.source,
+          });
+        }
         ctx.recorder.setStatus("running", "answer_received");
-        return ok(answer.text);
+        if (!batched) return ok(answers[0]!.text);
+        // Numbered Q/A pairs: the model sees which answer belongs to which
+        // question, and the improvement/architect roles can quote them later.
+        const lines: string[] = [];
+        for (const [index, answer] of answers.entries()) {
+          lines.push(`Q${index + 1}: ${flatten(pending[index]!.text)}`);
+          lines.push(`A${index + 1}: ${answer.text.trim() || "(no answer)"}`);
+        }
+        return ok(lines.join("\n"));
       } catch (error) {
         return fail(`awaiting input ended: ${(error as Error).message}`);
       }

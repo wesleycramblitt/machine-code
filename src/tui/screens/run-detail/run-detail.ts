@@ -23,6 +23,18 @@ import { join } from "node:path";
 import { clipLines } from "../types.js";
 import { RUN_SECTIONS, RUN_SECTION_LABEL, type RunDetailFrame, type RunDetailProps } from "./types.js";
 
+/** +/- counts for a loaded diff; empty while the body is still unloaded. */
+function diffCounts(diff: string): string {
+  if (!diff) return "";
+  let adds = 0;
+  let dels = 0;
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("+") && !line.startsWith("+++")) adds += 1;
+    else if (line.startsWith("-") && !line.startsWith("---")) dels += 1;
+  }
+  return ` ${G}+${adds}${R}${RED}−${dels}${R}`;
+}
+
 /**
  * Full per-call prompts live in the run dir (prompts/call-NNN.txt), written
  * when the prompt exceeds the event-log cap. The timeline preview only ever
@@ -982,7 +994,6 @@ export function renderRunDetail(props: RunDetailProps): RunDetailFrame {
         : section === "processes"
           ? [
               hint("j/k", "select"),
-              hint("^D/^U", "page", Y),
               hint("F", "follow", Y),
               hint("o", "log", G),
               hint("x", "kill", RED),
@@ -994,10 +1005,9 @@ export function renderRunDetail(props: RunDetailProps): RunDetailFrame {
               ? [
                   hint("j/k", "select"),
                   hint("enter", changeOpen === null ? "open diff" : "close diff", G),
-                  hint("^D/^U", "page", Y),
                 ]
               : section === "related"
-                ? [hint("j/k", "select"), hint("^D/^U", "page", Y)]
+                ? [hint("j/k", "select")]
                 : []),
     ]);
     // Index health is about the repo the user operates, not the run's
@@ -1058,15 +1068,9 @@ export function renderRunDetail(props: RunDetailProps): RunDetailFrame {
       const filePaths = new Set(changedFiles.map((file) => file.path));
       const changeRows: string[] = [];
       for (const file of changedFiles.slice(0, 12)) {
-        let adds = 0;
-        let dels = 0;
-        for (const line of file.diff.split("\n")) {
-          if (line.startsWith("+") && !line.startsWith("+++")) adds += 1;
-          else if (line.startsWith("-") && !line.startsWith("---")) dels += 1;
-        }
         const code = file.code.trim() || "M";
         changeRows.push(
-          `  ${G}✎${R} ${W}${trunc(file.path, Math.max(20, cols - 22))}${R} ${D}${code}${R} ${G}+${adds}${R}${RED}−${dels}${R}`,
+          `  ${G}✎${R} ${W}${trunc(file.path, Math.max(20, cols - 22))}${R} ${D}${code}${R}${diffCounts(file.diff)}`,
         );
       }
       for (const path of touched) {
@@ -1493,13 +1497,7 @@ export function renderRunDetail(props: RunDetailProps): RunDetailFrame {
           changeSel = Math.max(0, Math.min(changeSel, files.length - 1));
           for (let i = 0; i < files.length; i++) {
             const file = files[i]!;
-            let adds = 0;
-            let dels = 0;
-            for (const line of file.diff.split("\n")) {
-              if (line.startsWith("+") && !line.startsWith("+++")) adds += 1;
-              else if (line.startsWith("-") && !line.startsWith("---")) dels += 1;
-            }
-            const row = `  ${file.code} ${W}${trunc(file.path, Math.max(20, cols - 18))}${R} ${G}+${adds}${R}${RED}-${dels}${R}`;
+            const row = `  ${file.code} ${W}${trunc(file.path, Math.max(20, cols - 18))}${R}${diffCounts(file.diff)}`;
             lines.push(selected(row, i === changeSel));
           }
         }

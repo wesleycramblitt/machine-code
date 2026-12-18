@@ -6,7 +6,7 @@
  * `:!` submit. The heaviest keymap; all composer state flows through `s`
  * with app services on the context. Returns true when consumed.
  */
-import { CTRL_D, CTRL_U, HALF_PAGE, modelReasonText } from "../../format.js";
+import { modelReasonText } from "../../format.js";
 import { editLine } from "../../edit.js";
 import { loadAvailability } from "../../../availability.js";
 import { layout } from "../../../paths.js";
@@ -175,8 +175,6 @@ export function handleComposerKeys(s: TuiState, ctx: KeyServices, data: string):
   }
   if (data === "j") { s.newRunContextItem += 1; s.newRunContextItemKey = s.newRunContextItemKeys[s.newRunContextItem] ?? null; ctx.draw(); return true; }
   if (data === "k") { s.newRunContextItem = Math.max(0, s.newRunContextItem - 1); s.newRunContextItemKey = s.newRunContextItemKeys[s.newRunContextItem] ?? null; ctx.draw(); return true; }
-  if (data === CTRL_U) { s.newRunContextItem = Math.max(0, s.newRunContextItem - 5); s.newRunContextItemKey = s.newRunContextItemKeys[s.newRunContextItem] ?? null; ctx.draw(); return true; }
-  if (data === CTRL_D) { s.newRunContextItem += 5; s.newRunContextItemKey = s.newRunContextItemKeys[s.newRunContextItem] ?? null; ctx.draw(); return true; }
   if (data === " ") {
     const key = s.newRunContextItemKeys[s.newRunContextItem];
     const available = s.newRunContextItemAvailable[s.newRunContextItem] === true;

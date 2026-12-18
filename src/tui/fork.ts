@@ -1,6 +1,6 @@
 import { AGENT_NAMES } from "../agents.js";
 import { SELECTION_TIERS, type FallbackTier, type SelectionTier } from "../config.js";
-import type { AgentConfig } from "../agents/config.js";
+import { normalizeAmbiguity, type AgentConfig, type AmbiguityMode } from "../agents/config.js";
 import type { CatalogueDocument, CatalogueRow } from "../catalogue/types.js";
 import type { RunEvent, RunSummary } from "../state/runs.js";
 
@@ -15,7 +15,7 @@ export interface ForkedRunSettings {
   /** Explicit catalogue key; absent means auto-select. */
   model?: string;
   approval: "human" | "agent";
-  ambiguity: "strict" | "precise" | "adaptive" | "autonomous";
+  ambiguity: AmbiguityMode;
   tier: SelectionTier;
   /** Fallback tier when tier-one selection finds no eligible model; "none" disables it. */
   tier2: FallbackTier;
@@ -30,7 +30,6 @@ export interface ForkedRunSettings {
 }
 
 const APPROVALS = ["human", "agent"] as const;
-const AMBIGUITIES = ["strict", "precise", "adaptive", "autonomous"] as const;
 
 function oneOf<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
   return typeof value === "string" && (allowed as readonly string[]).includes(value)
@@ -106,7 +105,7 @@ export function forkSettingsFromRun(input: {
     agent: oneOf(summary.agent, AGENT_NAMES, "architect"),
     ...(model ? { model } : {}),
     approval: oneOf(summary.approval ?? cfg.approval, APPROVALS, defaults.approval),
-    ambiguity: oneOf(summary.ambiguity ?? cfg.ambiguity, AMBIGUITIES, defaults.ambiguity),
+    ambiguity: normalizeAmbiguity(summary.ambiguity ?? cfg.ambiguity, defaults.ambiguity),
     tier,
     tier2,
     kind: (settings && (settings as any).kind) ? (settings as any).kind : "features",

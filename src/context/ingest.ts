@@ -208,11 +208,40 @@ export function ingestTurn(
         // skill asks for (observed: 6 answers, 0 notes, same question asked
         // 3 times). Auto-ingest keeps every later state block aware.
         if (message.isError === true) continue;
-        const question = str(args.question);
         const answer = textOf(message).trim();
-        if (!question || !answer) continue;
-        const clipped = answer.length > 2_000 ? `${answer.slice(0, 1_997)}…` : answer;
-        host.addDecisionFact(`Q: ${question} → A: ${clipped}`, turn);
+        if (!answer) continue;
+        const clip = (value: string): string => (value.length > 2_000 ? `${value.slice(0, 1_997)}…` : value);
+        const batch = Array.isArray(args.questions)
+          ? args.questions
+              .map((entry) =>
+                entry && typeof entry === "object" ? str((entry as Record<string, unknown>).question) : undefined,
+              )
+              .filter((text): text is string => Boolean(text))
+          : [];
+        if (batch.length > 0) {
+          // The tool result is numbered A1:, A2:, … Pair each answer with its
+          // question; unparseable text becomes one combined fact instead.
+          const pairs = new Map<number, string>();
+          for (const line of answer.split("\n")) {
+            const match = /^A(\d+):\s?(.*)$/.exec(line);
+            if (match) pairs.set(Number(match[1]), match[2] ?? "");
+            else {
+              const last = [...pairs.keys()].at(-1);
+              if (last !== undefined) pairs.set(last, `${pairs.get(last)}\n${line}`);
+            }
+          }
+          if (pairs.size > 0) {
+            batch.forEach((question, index) => {
+              host.addDecisionFact(`Q: ${question} → A: ${clip(pairs.get(index + 1) ?? "(no answer)")}`, turn);
+            });
+          } else {
+            host.addDecisionFact(`Q: ${batch.join(" | ")} → A: ${clip(answer)}`, turn);
+          }
+          continue;
+        }
+        const question = str(args.question);
+        if (!question) continue;
+        host.addDecisionFact(`Q: ${question} → A: ${clip(answer)}`, turn);
       } else if ((toolName === "edit" || toolName === "write") && path) {
         if (message.isError === true) continue;
         const oldText = str(args.oldString) ?? "";

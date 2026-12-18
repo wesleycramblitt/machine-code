@@ -224,17 +224,31 @@ export interface ResumeRepair {
   appendedResumePrompt: boolean;
 }
 
+/** Question texts of an ask call, legacy single form or batched questions[]. */
+export function askQuestionTexts(args: Record<string, unknown>): string[] {
+  const texts: string[] = [];
+  if (args.question !== undefined && String(args.question).trim()) texts.push(String(args.question));
+  if (Array.isArray(args.questions)) {
+    for (const entry of args.questions) {
+      if (!entry || typeof entry !== "object") continue;
+      const text = (entry as { question?: unknown }).question;
+      if (typeof text === "string" && text.trim()) texts.push(text);
+    }
+  }
+  return texts;
+}
+
 /**
  * Repair a transcript tail so `agent.continue()` is always valid:
  * every unanswered tool call gets a synthetic result, and a terminal
  * assistant text tail gets a short resume instruction.
  *
- * `answerForQuestion` maps an ask tool call's question text to a recorded
+ * `answerForQuestion` maps an ask tool call's question texts to a recorded
  * answer (or null when the run died before the user responded).
  */
 export function repairResumeTail(
   messages: TranscriptMessage[],
-  answerForQuestion: (questionText: string) => string | null,
+  answerForQuestion: (questionTexts: string[]) => string | null,
 ): ResumeRepair {
   const out = messages.map((m) => ({ ...m }));
   const repaired: ResumeRepair["repaired"] = [];
@@ -242,19 +256,19 @@ export function repairResumeTail(
 
   // Pass 1: reattach real answers to ask calls whose recorded result is the
   // pause/interrupt error (the user answered while the run was down).
-  const askQuestionByCallId = new Map<string, string>();
+  const askQuestionsByCallId = new Map<string, string[]>();
   for (const m of out) {
     if (m.role !== "assistant" || !Array.isArray(m.content)) continue;
     for (const call of toolCallsOf(m)) {
-      if (call.name === "ask") askQuestionByCallId.set(call.id, String(call.args.question ?? ""));
+      if (call.name === "ask") askQuestionsByCallId.set(call.id, askQuestionTexts(call.args));
     }
   }
   for (const m of out) {
     if (m.role !== "toolResult" || m.toolName !== "ask" || m.isError !== true) continue;
     if (typeof m.toolCallId !== "string") continue;
-    const question = askQuestionByCallId.get(m.toolCallId);
-    if (question === undefined) continue;
-    const answer = answerForQuestion(question);
+    const questionTexts = askQuestionsByCallId.get(m.toolCallId);
+    if (questionTexts === undefined) continue;
+    const answer = answerForQuestion(questionTexts);
     if (answer !== null) {
       m.content = [{ type: "text", text: answer }];
       m.isError = false;
@@ -276,7 +290,7 @@ export function repairResumeTail(
         let text: string;
         let isError: boolean;
         if (call.name === "ask") {
-          const answer = answerForQuestion(call.args.question !== undefined ? String(call.args.question) : "");
+          const answer = answerForQuestion(askQuestionTexts(call.args));
           if (answer !== null) {
             text = answer;
             isError = false;

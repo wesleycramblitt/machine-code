@@ -142,7 +142,6 @@ export function renderModelsList(props: ModelsListProps): ModelsListFrame {
       command("g", "Group", group, BL),
       command("s", "Sort", props.sort, C),
       command("j/k", "Move", undefined, GR),
-      command("^D/^U", "Page", undefined, GR),
     ]),
     secondary: `${D}space folds groups · Enter opens details${R}`,
     display: stops,
@@ -217,7 +216,6 @@ export function renderModelDetail(props: ModelDetailProps): ModelDetailFrame | n
     actions: joinCommands([
       command("Esc", "Back", undefined, GR),
       command("j/k", "Scroll", undefined, M),
-      command("^D/^U", "Page", undefined, M),
       command("t", "Probe", undefined, G),
       command("p", "Copy key", undefined, C),
       command("o", "Provider", undefined, BL),

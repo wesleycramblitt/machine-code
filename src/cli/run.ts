@@ -14,8 +14,8 @@ import { resolveSelectionContext, pickWithContext, pinViability } from "../selec
 
 // agents resolved inside orchestrate.ts
 import { RunRecorder, listRuns, listAllRuns, registerProject, reconcileRun, pruneRuns, sendControl, waitForControlAck, isPidAlive, type RunSummary } from "../state/runs.js";
-import { appendInbox, readInbox, latestUnansweredQuestion } from "../state/question.js";
-import { loadTranscript, repairResumeTail } from "../state/transcript.js";
+import { appendInbox, readInbox, latestUnansweredQuestion, pendingQuestions, remainingQuestions } from "../state/question.js";
+import { askQuestionTexts, loadTranscript, repairResumeTail } from "../state/transcript.js";
 import { ENGINEER_WORK_STATUSES, appendIssueGateFailure, ensureIssueVerification, findIssue, gateFailureAttempts, moveIssue, writeIssue } from "../plan/issues.js";
 import { agentForIssue } from "../plan/lifecycle.js";
 import { suggestHints, suggestionText, withKeywordTerms } from "../map/suggest.js";
@@ -25,7 +25,7 @@ import { abortMergeIfInProgress, ensureCommitted, mergeBranchIntoMain } from "..
 import { slugify } from "../plan/slug.js";
 import { runProc } from "../proc.js";
 import { agentDef, normalizeAgentName, type AgentName } from "../agents.js";
-import { resolveAgent, type AgentConfig } from "../agents/config.js";
+import { AMBIGUITY_MODES, resolveAgent, type AgentConfig } from "../agents/config.js";
 import { runLoop, type RunLoopResult } from "../loop.js";
 import { AGENT_NAMES } from "../agents.js";
 import { gateFailureText, resolveGates, withSyncGate, type GateSpec } from "../verify.js";
@@ -139,8 +139,9 @@ export async function cmdRun(argv: string[]): Promise<number> {
   }
   const ambiguityFlag = flags.get("ambiguity");
   if (ambiguityFlag !== undefined) {
-    const valid = ["strict", "precise", "adaptive", "autonomous"] as readonly string[];
-    if (!valid.includes(ambiguityFlag)) fail(`--ambiguity must be one of ${valid.join(", ")}`);
+    if (!(AMBIGUITY_MODES as readonly string[]).includes(ambiguityFlag)) {
+      fail(`--ambiguity must be one of ${AMBIGUITY_MODES.join(", ")}`);
+    }
     agentOverrides.ambiguity = ambiguityFlag as AgentConfig["ambiguity"];
   }
   // Scripts allowed for this run only (composer "Allow once"): a comma list,
@@ -618,15 +619,16 @@ export async function cmdRun(argv: string[]): Promise<number> {
     parentRun = allRuns.find((r) => r.id === parentFlag);
     if (!parentRun) fail(`no such parent run: ${parentFlag}`);
     // Done issues are immutable: their branch/worktree are pruned and only
-    // the commit survives. Forking their old runs would resurrect dead
-    // branches, so refuse and point at the commit instead.
+    // the commit survives. Carrying the conversation forward is fine (a
+    // context-only fork starts fresh), but inheriting the worktree would
+    // resurrect a dead branch, so refuse only that.
     const parentItem = parentRun.itemId ?? parentRun.packetId;
-    if (parentItem) {
+    if (inheritWorktree && parentItem) {
       const parentIssue = findIssue(l, parentItem);
       if (parentIssue && (parentIssue.status === "done" || parentIssue.status === "researched") && parentIssue.commit) {
         fail(
           `run ${parentFlag} belongs to done issue ${parentItem} (${parentIssue.commit.slice(0, 12)}); ` +
-            `start a new issue that depends on it instead of forking`,
+            `its worktree is gone — fork without --inherit-worktree to continue from the transcript`,
         );
       }
     }
@@ -1485,8 +1487,8 @@ export function cmdRespond(argv: string[]): number {
   const events = found.run.events;
   const questions = events.filter((e) => e.type === "question") as Array<{ questionId?: string; text?: string }>;
   const answers = readInbox(runDir).filter((e) => e.kind === "answer");
-  const pending = latestUnansweredQuestion(questions, answers);
-  const questionId = flags.get("question") ?? pending?.questionId;
+  const pending = pendingQuestions(questions, answers);
+  const questionId = flags.get("question") ?? pending[0]?.questionId;
   if (!questionId) {
     fail(`run ${id} has no pending question; pass --question <id> to attach the answer anyway`);
   }
@@ -1496,7 +1498,11 @@ export function cmdRespond(argv: string[]): number {
     text,
     source: flags.get("source") ?? "cli",
   });
-  process.stdout.write(`answer recorded for run ${id} (question ${questionId}, seq ${entry.seq})\n`);
+  const remaining = remainingQuestions(questions, [...answers, entry]);
+  process.stdout.write(
+    `answer recorded for run ${id} (question ${questionId}, seq ${entry.seq})` +
+      (remaining > 0 ? `; ${remaining} question(s) still pending\n` : "\n"),
+  );
   return 0;
 }
 
@@ -1528,6 +1534,13 @@ export async function cmdFork(argv: string[]): Promise<number> {
     }
   }
 
+  // A finished run's issue is closed and its worktree may be pruned. The fork
+  // is new work: carry the conversation, but start from a fresh issue and
+  // tree. Unfinished runs keep the issue so the fork continues that work.
+  const finished = parent.status === "completed" || parent.status === "cancelled";
+  if (finished && flags.has("inherit-worktree")) {
+    process.stderr.write(`parent ${parent.id} is ${parent.status}; ignoring --inherit-worktree and starting fresh\n`);
+  }
   // Spawn the child detached in the parent's repo. The child process creates
   // its own run record with --parent lineage and (optionally) inherits the
   // parent's branch + uncommitted patch.
@@ -1538,8 +1551,8 @@ export async function cmdFork(argv: string[]): Promise<number> {
     parent.id,
     "--agent",
     normalizeAgentName(parent.agent),
-    ...(parent.itemId ? ["--item", parent.itemId] : []),
-    ...(flags.has("inherit-worktree") && parentWorktreePath(parent, found.layout.localDir)
+    ...(!finished && parent.itemId ? ["--item", parent.itemId] : []),
+    ...(!finished && flags.has("inherit-worktree") && parentWorktreePath(parent, found.layout.localDir)
       ? ["--inherit-worktree"]
       : []),
     ...(flags.get("tier") ? ["--tier", flags.get("tier")!] : parent.settings?.tier ? ["--tier", parent.settings.tier] : []),
@@ -1553,7 +1566,10 @@ export async function cmdFork(argv: string[]): Promise<number> {
     env: process.env,
   });
   child.unref();
-  process.stdout.write(`forking run ${parent.id}; child starting in ${parent.repoRoot}\n`);
+  process.stdout.write(
+    `forking run ${parent.id}; child starting in ${parent.repoRoot}` +
+      (finished ? ` (continuing from the transcript with a fresh issue)\n` : "\n"),
+  );
   return 0;
 }
 
@@ -1674,16 +1690,25 @@ export async function cmdResume(id: string | undefined, argv: string[]): Promise
     resumeAgent = transcript.agent ? normalizeAgentName(transcript.agent) : resumeAgent;
     if (!AGENT_NAMES.includes(resumeAgent)) resumeAgent = "architect";
     resumeRequest = transcript.request || resumeRequest;
-    const answerForQuestion = (questionText: string): string | null => {
-      // Match the recorded answer to the pending ask by question text.
+    const answerForQuestion = (questionTexts: string[]): string | null => {
+      // Match the recorded answers to the pending ask by question text.
       const questions = found.run.events.filter((e) => e.type === "question") as Array<{
         questionId?: string;
         text?: string;
       }>;
-      const match = [...questions].reverse().find((q) => q.text === questionText);
-      if (!match?.questionId) return null;
-      const answer = inbox.find((e) => e.kind === "answer" && e.questionId === match.questionId);
-      return answer?.text ?? null;
+      const answers: string[] = [];
+      const missing: string[] = [];
+      for (const text of questionTexts) {
+        const match = [...questions].reverse().find((q) => q.text === text);
+        const answer = match?.questionId
+          ? inbox.find((e) => e.kind === "answer" && e.questionId === match.questionId)
+          : undefined;
+        if (answer) answers.push(answer.text);
+        else missing.push(text);
+      }
+      if (answers.length === 0) return null;
+      const joined = answers.join("\n");
+      return missing.length > 0 ? `${joined}\n(no answer recorded for: ${missing.join(" | ")})` : joined;
     };
     const repaired = repairResumeTail(transcript.messages as never, answerForQuestion);
     // Orphan answers: recorded while the run was down but the transcript no
@@ -1701,9 +1726,10 @@ export async function cmdResume(id: string | undefined, argv: string[]): Promise
       if (m.role !== "assistant" || !Array.isArray(m.content)) continue;
       for (const block of m.content as Array<Record<string, unknown>>) {
         if (block && block.type === "toolCall" && block.name === "ask") {
-          const question = String((block.arguments as Record<string, unknown> | undefined)?.question ?? "");
-          for (const [qid, text] of questionTextById) {
-            if (text === question) transcriptQuestionIds.add(qid);
+          for (const question of askQuestionTexts((block.arguments ?? {}) as Record<string, unknown>)) {
+            for (const [qid, text] of questionTextById) {
+              if (text === question) transcriptQuestionIds.add(qid);
+            }
           }
         }
       }
@@ -2083,36 +2109,4 @@ export async function cmdWorktree(argv: string[]): Promise<number> {
 /* ----------------------------------------------------------------- runs */
 
 
-export async function cmdCorrect(argv: string[]): Promise<number> {
-  const { flags, positional } = parseFlags(argv);
-  const id = positional[0];
-  const correction = positional.slice(1).join(" ").trim();
-  if (!id || !correction) fail('usage: machine_code correct <run-id> "<correction>"');
-  const found = findRunAnywhere(layout().home, id);
-  if (!found) fail(`no such run: ${id}`);
-  const parent = reconcileRun(found.run.summary);
-  if (parent.status === "running") {
-    const seq = sendControl(parent.repoRoot, parent.id, "interrupt", { correction: true });
-    const acked = await waitForControlAck(parent.repoRoot, parent.id, seq, 2_000);
-    if (!acked) process.stderr.write(`warning: ${parent.id} did not ack interrupt within 2s; corrective run starts anyway\n`);
-  }
-  const cliPath = fileURLToPath(new URL("./cli.js", import.meta.url));
-  const args = ["run", "--parent", parent.id];
-  if (parentWorktreePath(parent, found.layout.localDir)) args.push("--inherit-worktree");
-  args.push("--agent", normalizeAgentName(parent.agent));
-  if (parent.itemId) args.push("--item", parent.itemId);
-  if (flags.get("tier")) args.push("--tier", flags.get("tier")!);
-  else if (parent.settings?.tier) args.push("--tier", parent.settings.tier);
-  if (flags.get("tier2")) args.push("--tier2", flags.get("tier2")!);
-  else if (parent.settings?.tier2) args.push("--tier2", parent.settings.tier2);
-  args.push(correction);
-  const child = spawn(process.execPath, [cliPath, ...args], {
-    cwd: parent.repoRoot,
-    detached: true,
-    stdio: "ignore",
-    env: process.env,
-  });
-  child.unref();
-  process.stdout.write(`correcting ${parent.id} with a fresh run; context and worktree are inherited\n`);
-  return 0;
-}
+

@@ -69,7 +69,6 @@ export function renderSpend(props: SpendProps): { body: string[]; actions: strin
       command("g", "Group", groupBy, C),
       command("d", "Range", rangeLabel(hoursWindow), Y),
       command("j/k", "Scroll", undefined, M),
-      command("^D/^U", "Page", undefined, M),
       command("r", "Refresh", undefined, GR),
     ]),
     secondary: `${D}ledger ${join(home, "spend.jsonl")}${toast ? ` · ${Y}${toast}${R}` : ""}${R}`,

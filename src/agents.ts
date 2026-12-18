@@ -255,7 +255,7 @@ export function roleDefaults(name: AgentName): { approval: string; ambiguity: st
   const role = roleData(name);
   return {
     approval: role.approval === "agent" ? "agent" : "human",
-    ambiguity: typeof role.ambiguity === "string" ? role.ambiguity : "precise",
+    ambiguity: typeof role.ambiguity === "string" ? role.ambiguity : "ambiguous",
   };
 }
 

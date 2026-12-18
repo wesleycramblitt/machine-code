@@ -80,11 +80,6 @@ export const SLATE = "\x1b[38;5;110m";
 export const WRAP_OFF = "\x1b[?7l";
 export const WRAP_ON = "\x1b[?7h";
 
-/** Vim-style half-page scrolls. PageUp/PageDown are not bound anywhere. */
-export const CTRL_D = "\x04";
-export const CTRL_U = "\x15";
-export const HALF_PAGE = 10;
-
 /** Dimmed hierarchy text: darker than D, still readable on the body surface. */
 export const DIM = "\x1b[38;2;96;102;112m";
 

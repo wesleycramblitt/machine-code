@@ -67,7 +67,7 @@ export const TOOL_GUIDE = [
   "",
   "### 6. Ask, and the shell that is not there",
   "There is no shell. The command tool runs typed commands only — never a terminal, never pipes or redirects.",
-  '**Ask:** `ask {question, options, why}` pauses the run until the user answers. Only for ambiguity the repo cannot resolve; never for facts already in context. Unavailable in autonomous runs.',
+  '**Ask:** `ask {plan, questions: [{question, header, options, why}], why}` pauses the run until the user answers every question. Attach the plan the questions refer to: the user sees it while answering, so each question can stay short. Batch every open question in one call (the user tabs through them); never re-ask a narrower subset. Only for ambiguity the repo cannot resolve; never for facts already in context. Unavailable in autonomous runs.',
   "",
   "### 7. Commands and skills — discover, then run",
   'All commands go through the command tool: `command {action: "run", name: "...", args: {...}}`. A bare name runs it: `command {name: "issue:list"}`. `command {action: "list"}` shows every schema; `command {action: "describe", name: "..."}` shows one.',

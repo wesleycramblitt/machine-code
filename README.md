@@ -47,7 +47,7 @@ node dist/cli.js build <slug>
 node dist/cli.js approve <slug>
 
 # agent configuration (preset + explicit overrides)
-node dist/cli.js run --agent architect --ambiguity strict "scope the thermal model work"
+node dist/cli.js run --agent architect --ambiguity plan "scope the thermal model work"
 
 # follow-ups, pause/fork, resume after a crash
 node dist/cli.js respond <run-id> "use leapfrog"
@@ -698,9 +698,24 @@ Prompts share `data/prompts/base.md`; role files carry only short deltas.
 Every rendered prompt ends with generated `Config:` and `Tools:` lines. The
 config line names the preset, verification, ask
 availability, and approval mode. The tools line is the exact post-filter list,
-so a role never sees a tool it cannot call. When `ask` is unavailable, the
-ambiguity policy says to decide from evidence, record the assumption, and
-continue; stop only when no defensible choice exists.
+so a role never sees a tool it cannot call.
+
+The ambiguity setting is the run's planning mode:
+
+- `plan` — clarify the complete plan before implementing. The model
+  batches every open question into one `ask`, attaches the plan, and implements
+  only after the plan is approved.
+- `ambiguous` (default) — plan, but ask only where a decision materially
+  changes scope, files, or acceptance. Other decisions become recorded
+  assumptions.
+- `autonomous` — plan and build without asking. `ask` is unavailable; the
+  policy says to decide from evidence, record the assumption, and continue,
+  stopping only when no defensible choice exists.
+
+`ask` accepts a `plan` plus a `questions` array. The answer screen shows the
+plan and a tab per question, so the human reads the detail there while the
+question text stays short. `h`/`l` switch tabs, `j`/`k` scroll, `p` types an
+answer (Esc leaves), and `:!` submits.
 
 Research holds only `context`, `inspect`, `glob`, `ask`,
 `skill`, `write`, `todo`, and `finish`. It reads one idea, asks until the

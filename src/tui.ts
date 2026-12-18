@@ -21,7 +21,7 @@ import { orchestratorCounters } from "./orchestration/scheduler.js";
 import { readOrchestratorState, type OrchestratorSettings } from "./orchestration/store.js";
 import { createOrchestratorLoop } from "./orchestration/loop.js";
 import { isPidAlive, listAllRuns, listProjects, readRun, sendControl, type RunSummary } from "./state/runs.js";
-import { latestUnansweredQuestion, readInbox } from "./state/question.js";
+import { pendingQuestions, readInbox } from "./state/question.js";
 import { injectPrompt } from "./state/transcript.js";
 import { issueToTaskPacket } from "./tasks/issue.js";
 import { resolveGates } from "./verify.js";
@@ -35,7 +35,7 @@ import { renderAnswer } from "./tui/screens/answer.js";
 import { TABS, renderFooterRows, renderHeader, rightHeaderPath } from "./tui/screens/chrome.js";
 import { renderComposer } from "./tui/screens/composer/composer.js";
 import { handleAnswerKeys } from "./tui/screens/answer-keys.js";
-import { handleCorrectKeys } from "./tui/screens/correct-keys.js";
+
 import { handlePromptKeys } from "./tui/screens/prompt-keys.js";
 import { handleDeleteKeys } from "./tui/screens/delete-keys.js";
 import { handleIssueKeys } from "./tui/screens/issue-keys.js";
@@ -50,7 +50,7 @@ import { handleComposerKeys } from "./tui/screens/composer/keys.js";
 import { renderIssueComposer } from "./tui/screens/issue-composer/composer.js";
 import { handleIssueComposerKeys } from "./tui/screens/issue-composer/keys.js";
 import { handleRunKeys } from "./tui/screens/run-detail/keys.js";
-import { renderCorrect } from "./tui/screens/correct.js";
+
 import { renderPrompt } from "./tui/screens/prompt.js";
 import { renderRunDetail } from "./tui/screens/run-detail/run-detail.js";
 import { renderRunsList } from "./tui/screens/runs-list.js";
@@ -65,7 +65,7 @@ import { axisWeights, capabilityFit, effectiveCallCost, estimateTokens, modelSta
 import { loadAvailability } from "./availability.js";
 import { toolSchemaChars } from "./tools/schema.js";
 import { AGENT_NAMES, agentDef, normalizeAgentName, roleSkillPresets } from "./agents.js";
-import { resolveAgent, resolveAgentConfig } from "./agents/config.js";
+import { AMBIGUITY_MODES, resolveAgent, resolveAgentConfig } from "./agents/config.js";
 import { createModelsCollection, providerStatuses } from "./models.js";
 import { fundedProviderIds } from "./data.js";
 import { loadCatalogue } from "./catalogue/load.js";
@@ -74,7 +74,7 @@ import type { CatalogueDocument, CatalogueRow } from "./catalogue/types.js";
 import { previewContext, type ContextPreview } from "./context/preview.js";
 import { contextBudget } from "./context/budget.js";
 import { defaultSkillsFor, parseArtifactReferences } from "./context/references.js";
-import { changesFor, type ChangeSummary } from "./report/run.js";
+import { changeFileDiff, changesFor, type ChangeSummary } from "./report/run.js";
 import { readCachedMap } from "./map/deterministic.js";
 import { suggestHints, type FileHint } from "./map/suggest.js";
 import { cachedServerAvailable, warmServerAvailability } from "./lsp/index.js";
@@ -298,7 +298,7 @@ export async function runTui(): Promise<void> {
     return {
       agent,
       approval: "human",
-      ambiguity: "precise",
+      ambiguity: "ambiguous",
       tier: "paid",
       tier2: "none",
       // No explicit floor: the run enforces the agent's own configured
@@ -521,6 +521,10 @@ export async function runTui(): Promise<void> {
     if (s.newrun.item && !findIssue(repoLayout, s.newrun.item)) {
       s.newrun.item = undefined;
     }
+    // A finished run's issue is closed: the fork is new work, so let the
+    // objective create a fresh issue instead of re-opening the old one.
+    const detached = (summary.status === "completed" || summary.status === "cancelled") && Boolean(s.newrun.item);
+    if (detached) s.newrun.item = undefined;
     // A generic inherited request ("Build the task.") hides the real objective.
     // When the run is attached to an issue, derive the request from it.
     const forkIssue = s.newrun.item ? findIssue(repoLayout, s.newrun.item) : null;
@@ -534,7 +538,9 @@ export async function runTui(): Promise<void> {
     }
     s.newRunParentId = summary.id;
     s.screen = "newrun";
-    notify(`forked settings from ${summary.id.slice(-8)}; edit the request and start`);
+    notify(
+      `forked settings from ${summary.id.slice(-8)}${detached ? " (finished issue detached)" : ""}; edit the request and start`,
+    );
   };
 
   const resumeRun = (detail: RunDetail) => {
@@ -592,7 +598,7 @@ export async function runTui(): Promise<void> {
   };
 
   const cycleAmbiguity = () => {
-    const values: NewRunState["ambiguity"][] = ["strict", "precise", "adaptive", "autonomous"];
+    const values = AMBIGUITY_MODES;
     s.newrun.ambiguity = values[(values.indexOf(s.newrun.ambiguity) + 1) % values.length]!;
   };
 
@@ -1050,14 +1056,20 @@ export async function runTui(): Promise<void> {
     if (!run) return null;
     const detail = findRunDetail(run.id);
     if (!detail) return null;
-    return latestUnansweredQuestion(
+    const pending = pendingQuestions(
       detail.events.filter((event) => event.type === "question") as Array<{
         questionId?: string;
         text?: string;
         options?: string[];
+        askId?: string;
+        header?: string;
+        why?: string;
+        plan?: string;
+        index?: number;
       }>,
       readInbox(detail.dir),
     );
+    return pending.length > 0 ? pending : null;
   };
 
   const answerRun = (run: RunRow | RunSummary | undefined) => {
@@ -1066,11 +1078,23 @@ export async function runTui(): Promise<void> {
     const detail = findRunDetail(summary.id);
     if (!detail) { notify("run record not found"); return; }
     const pending = pendingForRun(summary);
-    if (!pending?.questionId) { notify("no pending question"); return; }
+    if (!pending || pending.length === 0) { notify("no pending question"); return; }
     s.selectedRunId = detail.summary.id;
-    s.answerQuestionId = pending.questionId;
-    s.answerOptions = pending.options ?? [];
+    s.answerQuestions = pending.map((q, index) => ({
+      questionId: q.questionId!,
+      header: q.header ?? `Question ${index + 1}`,
+      text: q.text ?? "",
+      options: q.options ?? [],
+      ...(q.why ? { why: q.why } : {}),
+    }));
+    s.answerTexts = pending.map(() => "");
+    s.answerIndex = 0;
+    s.answerQuestionId = pending[0]!.questionId!;
+    s.answerOptions = pending[0]!.options ?? [];
     s.answerText = "";
+    s.answerPlan = pending[0]!.plan ?? "";
+    s.answerInsert = false;
+    s.answerColon = false;
     s.answerScroll = 0;
     s.screen = "answer";
   };
@@ -1093,23 +1117,6 @@ export async function runTui(): Promise<void> {
     } catch { notify("could not write control request"); }
   };
 
-  const startCorrect = (summary: RunSummary | undefined) => {
-    if (!summary) return;
-    s.selectedRunId = summary.id;
-    s.correctText = "";
-    s.screen = "correct";
-  };
-
-  const submitCorrection = () => {
-    if (!s.selectedRunId || s.correctText.trim().length === 0) { notify("type a correction"); return; }
-    const args = ["correct", s.selectedRunId, s.correctText];
-    if (launch(args)) {
-      notify("correction queued; opening the child run when it appears");
-      s.screen = "list";
-      s.page = "runs";
-    }
-  };
-
   const startPrompt = (summary: RunSummary | undefined) => {
     if (!summary) return;
     s.selectedRunId = summary.id;
@@ -1125,6 +1132,14 @@ export async function runTui(): Promise<void> {
       // Live run: deliver via the control file so the running process picks it up.
       sendControl(detail.summary.repoRoot, detail.summary.id, "prompt", { prompt });
       notify("prompt injected into running run");
+    } else if (detail.summary.status === "completed" || detail.summary.status === "cancelled") {
+      // A finalized run cannot resume, so a transcript injection would never
+      // fire. Carry the typed change into a fork instead: same context, new run.
+      forkRun(detail);
+      s.newrun.prompt = prompt;
+      s.promptText = "";
+      notify(`run is ${detail.summary.status}; forked its context with your change — press :! to start`);
+      return;
     } else {
       // Interrupted/paused: append to the transcript; fires as the next resume turn.
       if (injectPrompt(detail.dir, prompt)) notify("prompt queued for the next resume");
@@ -1135,12 +1150,27 @@ export async function runTui(): Promise<void> {
 
   const runDetailData = (): RunDetail | null => (s.selectedRunId ? findRunDetail(s.selectedRunId) : null);
 
+  const changeDiffs = new Map<string, string>();
   const currentChanges = (detail: RunDetail): ChangeSummary => {
+    let data: ChangeSummary;
     if (s.changesCache && s.changesCache.runId === detail.summary.id && Date.now() - s.changesCache.at < 4_000) {
-      return s.changesCache.data;
+      data = s.changesCache.data;
+    } else {
+      data = changesFor(detail.summary.worktree, detail.summary);
+      s.changesCache = { runId: detail.summary.id, at: Date.now(), data };
+      changeDiffs.clear();
     }
-    const data = changesFor(detail.summary.worktree, detail.summary);
-    s.changesCache = { runId: detail.summary.id, at: Date.now(), data };
+    // File bodies load only for the opened file: one git call, not one per
+    // changed file (a big worktree would freeze the UI for seconds).
+    const open = s.changeOpen;
+    if (s.runSection === "changes" && open !== null && open >= 0 && open < data.files.length) {
+      const file = data.files[open]!;
+      if (!file.diff) {
+        const key = `${detail.summary.id}:${file.path}`;
+        if (!changeDiffs.has(key)) changeDiffs.set(key, changeFileDiff(detail.summary, file));
+        file.diff = changeDiffs.get(key) ?? "";
+      }
+    }
     return data;
   };
 
@@ -1588,28 +1618,38 @@ export async function runTui(): Promise<void> {
 
     /* ----------------------------------------------------------- answer */
     else if (s.screen === "answer") {
-      const detail = runDetailData();
-      const pending = detail
-        ? latestUnansweredQuestion(
-            detail.events.filter((event) => event.type === "question") as Array<{
-              questionId?: string;
-              text?: string;
-              options?: string[];
-            }>,
-            readInbox(detail.dir),
-          )
-        : null;
+      const questions = s.answerQuestions.length > 0
+        ? s.answerQuestions
+        : (() => {
+            const detail = runDetailData();
+            const pending = detail ? pendingForRun(detail.summary) : null;
+            return (pending ?? []).map((q, index) => ({
+              questionId: q.questionId ?? "",
+              header: q.header ?? `Question ${index + 1}`,
+              text: q.text ?? "",
+              options: q.options ?? [],
+              ...(q.why ? { why: q.why } : {}),
+            }));
+          })();
       const frame = renderAnswer({
         cols,
         bodyH,
-        question: pending?.text ?? "(question text not recorded)",
-        options: s.answerOptions.length > 0 ? s.answerOptions : pending?.options ?? [],
+        questions: questions.map((q, index) => ({
+          header: q.header,
+          text: q.text,
+          options: q.options,
+          ...(q.why ? { why: q.why } : {}),
+          answered: Boolean(s.answerTexts[index]?.trim()),
+        })),
+        active: Math.min(s.answerIndex, Math.max(0, questions.length - 1)),
+        texts: s.answerTexts,
+        plan: s.answerPlan,
         answerText: s.answerText,
+        insert: s.answerInsert,
+        colon: s.answerColon,
         scroll: s.answerScroll,
       });
       s.answerScroll = frame.scroll;
-      s.answerPage = frame.page;
-      s.answerOverflow = frame.overflow;
       body = frame.body;
       actions = frame.actions;
       secondary = frame.secondary;
@@ -1631,21 +1671,6 @@ export async function runTui(): Promise<void> {
         sel: s.orchestrateSel,
         counters: orchCounters,
         preview: orchestratePreview(orchRepo, orchState.settings, configured),
-      });
-      body = frame.body;
-      actions = frame.actions;
-      secondary = frame.secondary;
-    }
-
-    /* ---------------------------------------------------------- correct */
-    else if (s.screen === "correct") {
-      const detail = runDetailData();
-      const frame = renderCorrect({
-        cols,
-        bodyH,
-        correctText: s.correctText,
-        parentId: detail ? detail.summary.id : null,
-        parentWorktree: Boolean(detail?.summary.worktree),
       });
       body = frame.body;
       actions = frame.actions;
@@ -1944,7 +1969,7 @@ export async function runTui(): Promise<void> {
 
   const keyCtx: KeyServices = {
     draw, notify, launch, openEditor, startNewRun, forkRun, resumeRun, regatesRun, answerRun,
-    interrupt, startCorrect, submitCorrection, startPrompt, submitPrompt, runDetailData, pendingForRun,
+    interrupt, startPrompt, submitPrompt, runDetailData, pendingForRun,
     cycleAgent, cycleAmbiguity, cycleMinFit, cycleFloors, cycleTier, cycleTier2,
     startIssuePicker, pickerIssues, chooseIssue,
     pickerModels, startModelPicker, buildNewRunArgs, submitNewRun,
@@ -1964,7 +1989,6 @@ export async function runTui(): Promise<void> {
     // Text-entry modes take precedence over global navigation.
     if (s.screen === "delete") return handleDeleteKeys(s, keyCtx, data);
     if (s.screen === "answer") return handleAnswerKeys(s, keyCtx, data);
-    if (s.screen === "correct") return handleCorrectKeys(s, keyCtx, data);
     if (s.screen === "prompt") return handlePromptKeys(s, keyCtx, data);
     if (s.screen === "newissue") return handleIssueComposerKeys(s, keyCtx, data);
     if (s.screen === "newrun") return handleComposerKeys(s, keyCtx, data);
@@ -2075,7 +2099,6 @@ export async function runTui(): Promise<void> {
         if (head !== "") {
           const headTextEntry =
             s.screen === "answer" ||
-            s.screen === "correct" ||
             s.screen === "prompt" ||
             s.searchMode ||
             (s.screen === "newrun" && (s.newRunInsert || s.modelPick !== null || s.itemPick !== null || s.newRunContextFiltering)) ||
@@ -2092,7 +2115,6 @@ export async function runTui(): Promise<void> {
     if (data !== chunk) {
       const textEntry2 =
         s.screen === "answer" ||
-        s.screen === "correct" ||
         s.screen === "prompt" ||
         s.searchMode ||
         (s.screen === "newrun" && (s.newRunInsert || s.modelPick !== null || s.itemPick !== null || s.newRunContextFiltering)) ||
@@ -2106,7 +2128,6 @@ export async function runTui(): Promise<void> {
     // key so held j/k never get dropped.
     const textEntry =
       s.screen === "answer" ||
-      s.screen === "correct" ||
       s.screen === "prompt" ||
       s.searchMode ||
       (s.screen === "newrun" && (s.newRunInsert || s.modelPick !== null || s.itemPick !== null || s.newRunContextFiltering)) ||
@@ -2145,7 +2166,6 @@ export async function runTui(): Promise<void> {
   refreshTimer = setInterval(() => {
     const textEntry =
       s.screen === "answer" ||
-      s.screen === "correct" ||
       s.screen === "prompt" ||
       s.searchMode ||
       (s.screen === "newrun" && (s.newRunInsert || s.modelPick !== null || s.itemPick !== null || s.newRunContextFiltering)) ||

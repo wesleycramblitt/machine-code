@@ -15,11 +15,9 @@
  * - `\x1bp` / `\x1bf` alt+b / alt+f — one word left/right (meta form)
  * - `\x1bb` / `\x1bf` alt+b / alt+f — one word left/right (Alt+letter form)
  * - `\x1b[1;3D` / `\x1b[1;3C` alt+left / alt+right — one word left/right (CSI form)
- * - `\x04` ctrl+d — delete the character under the cursor
  * - `\x1bd` alt+d — delete to the end of the current word
  * - `\x08` / `\x7f` backspace — delete the character before the cursor
  * - `\x0b` ctrl+k — delete to end of line
- * - `\x15` ctrl+u — delete to start of line
  * - `\x1b[D` / `\x1b[C` left/right arrow — one character left/right
  * - `\x1b[A` / `\x1b[B` up/down arrow — move between lines of a multiline text
  * - any other displayable character — insert at the cursor
@@ -34,10 +32,8 @@ const CTRL_A = "\x01";
 const CTRL_E = "\x05";
 const CTRL_B = "\x02";
 const CTRL_F = "\x06";
-const CTRL_D = "\x04";
 const CTRL_H = "\x08";
 const CTRL_K = "\x0b";
-const CTRL_U = "\x15";
 const ALT_B = "\x1bp";
 const ALT_F = "\x1bf";
 const ALT_B2 = "\x1bb";
@@ -143,9 +139,6 @@ export function editLine({ text, cursor }: EditLine, data: string): EditLine {
     case ALT_F:
     case ALT_RIGHT:
       return { text, cursor: wordEnd(text, cursor) };
-    case CTRL_D:
-      if (cursor >= text.length) return { text, cursor };
-      return { text: text.slice(0, cursor) + text.slice(cursor + 1), cursor };
     case ALT_D:
       return { text: text.slice(0, cursor) + text.slice(wordEnd(text, cursor)), cursor };
     case CTRL_H:
@@ -154,12 +147,11 @@ export function editLine({ text, cursor }: EditLine, data: string): EditLine {
       return { text: text.slice(0, cursor - 1) + text.slice(cursor), cursor: cursor - 1 };
     case CTRL_K:
       return { text: text.slice(0, cursor), cursor };
-    case CTRL_U:
-      return { text: text.slice(cursor), cursor: 0 };
     default:
-      // Escape sequences we do not recognise are ignored; displayable
+      // Escape sequences and unbound control keys are ignored; displayable
       // characters (any non-escape payload) insert at the cursor.
       if (data.startsWith("\x1b")) return { text, cursor };
+      if (/^[\x00-\x08\x0b-\x1f]$/.test(data)) return { text, cursor };
       // A raw read can coalesce several keypresses into one chunk (for
       // example holding backspace emits many `\x7f` bytes at once). Every
       // multi-byte terminal key sequence starts with `\x1b`, so a chunk

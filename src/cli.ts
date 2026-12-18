@@ -11,7 +11,7 @@ import { runTui } from "./tui.js";
 import { fail, HELP, VERSION } from "./cli/common.js";
 import { cmdInit, cmdInstall, cmdProviders, cmdPolicy, cmdConfig, cmdTools, cmdLsp, cmdMap } from "./cli/system.js";
 import { cmdModels, cmdCatalogueSnapshot, cmdCatalogueRefresh, cmdProvider, cmdAvailability, cmdModel } from "./cli/models.js";
-import { cmdRun, controlCommand, cmdRespond, cmdFork, cmdResume, cmdPrune, cmdWorktree, cmdCorrect } from "./cli/run.js";
+import { cmdRun, controlCommand, cmdRespond, cmdFork, cmdResume, cmdPrune, cmdWorktree } from "./cli/run.js";
 import { cmdRegates } from "./cli/regates.js";
 import { cmdLog, cmdStatus, cmdRuns, cmdProcesses, cmdShow, cmdEval, cmdPack, cmdContext, cmdSpend, cmdPrompts } from "./cli/runs.js";
 import { cmdApprove, cmdPlan, cmdBuild, cmdDelete, cmdIssue } from "./cli/issues.js";
@@ -28,7 +28,7 @@ async function main(): Promise<void> {
     const { layout } = await import("./paths.js");
     // Only issue-reading/writing commands pay for a fetch; a status or model
     // listing must not wait on the network.
-    const pulls = new Set(["run", "build", "issue", "issues", "approve", "regates", "plan", "delete", "resume", "respond", "correct", "fork"]);
+    const pulls = new Set(["run", "build", "issue", "issues", "approve", "regates", "plan", "delete", "resume", "respond", "fork"]);
     await ensureMetaRepo(layout(), { pull: pulls.has(command) });
   }
   let code: number;
@@ -96,9 +96,6 @@ async function main(): Promise<void> {
     case "config":
     case "settings":
       code = cmdConfig(rest);
-      break;
-    case "correct":
-      code = await cmdCorrect(rest);
       break;
     case "log":
       code = cmdLog(rest[0]);

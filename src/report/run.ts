@@ -412,21 +412,28 @@ function git(cwd: string, args: string[], timeout = 4_000): string {
  * (`baseRef..commit`, or `baseBranch..branch`) so the changes tab still shows
  * what the feature bound at every stage.
  */
-export function changesFor(worktree: string | undefined, summary?: RunSummary): ChangeSummary {
+export function changesFor(
+  worktree: string | undefined,
+  summary?: RunSummary,
+  options: { stats?: boolean } = {},
+): ChangeSummary {
   if (worktree && existsSync(worktree)) {
     try {
-      const live = liveWorktreeChanges(worktree);
+      const live = liveWorktreeChanges(worktree, options.stats === true);
       if (live.files.length > 0 || live.error) return live;
     } catch {
       // Fall through to the committed fallback.
     }
   }
-  if (summary) return committedChanges(summary);
+  if (summary) return committedChanges(summary, options.stats === true);
   return { status: "", diffStat: "", recent: "", files: [], error: "no worktree" };
 }
 
-/** Uncommitted + untracked changes in a live worktree. */
-function liveWorktreeChanges(worktree: string): ChangeSummary {
+/** Uncommitted + untracked changes in a live worktree. Only cheap reads run
+ *  here (status, log): content diffs are one git process per file and take
+ *  seconds on a large worktree, so they load per file on demand
+ *  (`changeFileDiff`). */
+function liveWorktreeChanges(worktree: string, stats = false): ChangeSummary {
   const files: ChangeFile[] = [];
   try {
     // porcelain v1: "XY <path>" (renames become "XY orig -> new").
@@ -437,34 +444,51 @@ function liveWorktreeChanges(worktree: string): ChangeSummary {
       const arrow = path.indexOf(" -> ");
       if (arrow >= 0) path = path.slice(arrow + 4);
       if (!path) continue;
-      let diff = "";
-      try {
-        diff = git(worktree, ["diff", "--no-color", "HEAD", "--", path]);
-        // Untracked files have no diff vs HEAD; show them as a full add.
-        if (diff === "" && code.endsWith("?") && existsSync(join(worktree, path))) {
-          diff = readFileSync(join(worktree, path), "utf8")
-            .split("\n")
-            .map((l) => `+${l}`)
-            .join("\n");
-        }
-      } catch {
-        diff = "";
-      }
-      files.push({ path, code, diff });
+      files.push({ path, code, diff: "" });
     }
   } catch {
-    // Per-file diff is best-effort; the status lines still render.
+    // Per-file diffs are best-effort; the status lines still render.
   }
   return {
     status: git(worktree, ["status", "--short", "--branch"]),
-    diffStat: git(worktree, ["diff", "--stat", "--no-color", "HEAD"]),
+    diffStat: stats ? git(worktree, ["diff", "--stat", "--no-color", "HEAD"]) : "",
     recent: git(worktree, ["log", "--oneline", "--no-color", "-5"]),
     files,
   };
 }
 
+/** One changed file's diff, computed on demand. The eager pass lists files
+ *  only: diffing every file in a big worktree blocks the caller for seconds. */
+export function changeFileDiff(summary: RunSummary, file: ChangeFile): string {
+  const untracked = (root: string, diff: string): string => {
+    if (diff !== "" || !file.code.endsWith("?") || !existsSync(join(root, file.path))) return diff;
+    return readFileSync(join(root, file.path), "utf8")
+      .split("\n")
+      .map((line) => `+${line}`)
+      .join("\n");
+  };
+  const worktree = summary.worktree;
+  if (worktree && existsSync(worktree)) {
+    try {
+      return untracked(worktree, git(worktree, ["diff", "--no-color", "HEAD", "--", file.path]));
+    } catch {
+      return "";
+    }
+  }
+  const root = summary.repoRoot;
+  const from = summary.baseRef ?? summary.baseBranch;
+  const to = summary.commit ?? summary.branch;
+  const range = from && to ? `${from}..${to}` : undefined;
+  if (!root || !range || !existsSync(root)) return "";
+  try {
+    return untracked(root, git(root, ["diff", "--no-color", range, "--", file.path]));
+  } catch {
+    return "";
+  }
+}
+
 /** Committed changes bound to the feature: the branch diff vs its base. */
-function committedChanges(summary: RunSummary): ChangeSummary {
+function committedChanges(summary: RunSummary, stats = false): ChangeSummary {
   const root = summary.repoRoot;
   if (!existsSync(root)) {
     return { status: "", diffStat: "", recent: "", files: [], error: "no repo" };
@@ -477,25 +501,20 @@ function committedChanges(summary: RunSummary): ChangeSummary {
   try {
     const files: ChangeFile[] = [];
     if (range) {
-      // name-status: "A\tpath", "M\tpath", "R100\torig\tnew".
+      // name-status: "A\tpath", "M\tpath", "R100\torig\tnew". A tree compare
+      // is cheap; the content diff per file is loaded on demand.
       for (const line of git(root, ["diff", "--name-status", "--no-color", range]).split("\n")) {
         if (line.trim() === "") continue;
         const cols = line.split("\t");
         const code = cols[0]!.slice(0, 2).trim();
         const path = cols[cols.length - 1] ?? "";
         if (!path) continue;
-        let diff = "";
-        try {
-          diff = git(root, ["diff", "--no-color", range, "--", path]);
-        } catch {
-          diff = "";
-        }
-        files.push({ path, code: code || "M", diff });
+        files.push({ path, code: code || "M", diff: "" });
       }
     }
     return {
       status: range ? `branch changes ${range}` : "no branch or commit recorded",
-      diffStat: range ? git(root, ["diff", "--stat", "--no-color", range]) : "",
+      diffStat: stats && range ? git(root, ["diff", "--stat", "--no-color", range]) : "",
       recent: to ? git(root, ["log", "--oneline", "--no-color", "-5", to]) : "",
       files,
     };

@@ -1234,6 +1234,37 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
       runDir: recorder.dir,
       recorder,
       suspend: checkpoint,
+      // The plan is context the human needs while answering; the model can
+      // override it with an explicit `plan`, but the checklist is the default.
+      currentPlan: (): string | null => {
+        const plan = memory.getState().plan;
+        if (!plan || plan.steps.length === 0) return null;
+        return plan.steps.map((step) => `${step.done ? "[x]" : "[ ]"} ${step.text}`).join("\n");
+      },
+      // The analysis just written is the context the human most wants while
+      // answering; it only stands in when the model passed no plan.
+      lastMessageText: (): string | null => {
+        const messages = agent?.state.messages ?? [];
+        for (let index = messages.length - 1; index >= 0; index -= 1) {
+          const message = messages[index] as { role?: string; content?: unknown };
+          if (message?.role !== "assistant") continue;
+          const content = message.content;
+          if (typeof content === "string") return content.trim() || null;
+          if (!Array.isArray(content)) return null;
+          const text = content
+            .map((block) =>
+              block && typeof block === "object" && (block as { type?: unknown }).type === "text"
+                ? String((block as { text?: unknown }).text ?? "")
+                : "",
+            )
+            .filter(Boolean)
+            .join("\n")
+            .trim();
+          return text || null;
+        }
+        return null;
+      },
+      ...(input.agentConfig?.ambiguity ? { policy: input.agentConfig.ambiguity } : {}),
     };
 
     // Skill tool: on-demand SKILL.md bodies. Preset-excluded skills plus the
