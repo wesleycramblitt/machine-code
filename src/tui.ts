@@ -415,6 +415,7 @@ export async function runTui(): Promise<void> {
       depends: "",
       files: "",
       keywords: "",
+      allow: "",
       post: "",
       verification: "direct",
       review: "none",
@@ -434,6 +435,7 @@ export async function runTui(): Promise<void> {
           depends: (seed.depends ?? []).join(", "),
           files: (seed.files ?? []).join(", "),
           keywords: (seed.keywords ?? []).join(", "),
+          allow: (seed.allow ?? []).join(", "),
           post: (seed.post ?? []).join(", "),
           verification,
           review: seed.review === "human" ? "human" : "none",
@@ -466,6 +468,7 @@ export async function runTui(): Promise<void> {
       depends: (issue.depends ?? []).join(", "),
       files: (issue.files ?? []).join(", "),
       keywords: (issue.keywords ?? []).join(", "),
+      allow: (issue.allow ?? []).join(", "),
       post: (issue.post ?? []).join(", "),
       verification,
       review: issue.review === "human" ? "human" : "none",
@@ -979,6 +982,7 @@ export async function runTui(): Promise<void> {
     const depends = parseCsv(s.newIssue.depends);
     const files = parseCsv(s.newIssue.files);
     const keywords = parseCsv(s.newIssue.keywords);
+    const allow = parseCsv(s.newIssue.allow);
     const post = parseCsv(s.newIssue.post);
     const editTarget = s.newIssueEdit;
     if (editTarget) {
@@ -991,6 +995,7 @@ export async function runTui(): Promise<void> {
           files,
           acceptance,
           keywords,
+          allow,
           post,
           verification: s.newIssue.verification,
           review: s.newIssue.review,
@@ -1028,6 +1033,7 @@ export async function runTui(): Promise<void> {
         ...(files.length > 0 ? { files } : {}),
         ...(acceptance.length > 0 ? { acceptance } : {}),
         ...(keywords.length > 0 ? { keywords } : {}),
+        ...(allow.length > 0 ? { allow } : {}),
         ...(post.length > 0 ? { post } : {}),
         verification: s.newIssue.verification,
         ...(s.newIssue.review === "human" ? { review: "human" as const } : {}),

@@ -5,7 +5,7 @@ description: Use when the issue is verified. Write tests with the change; the ru
 
 # Verified testing
 
-This issue runs in **verified** mode: the runner will execute `script:test`
+This issue runs in **verified** mode: the runner will execute the `test` gate
 after you finish.
 
 - Express the issue's behavior in tests before or alongside the implementation.
@@ -15,6 +15,6 @@ after you finish.
   implementation line by line.
 - Keep tests deterministic: no network, wall clock, random values, or ordering
   assumptions.
-- Do not run the test command yourself. The runner runs `script:test`; if it
+- Do not run the test command yourself. The runner runs the `test` gate; if it
   fails, the failure log comes back and you fix the cause.
 - Keep the change scoped to the issue. Do not add tests for unrelated code.

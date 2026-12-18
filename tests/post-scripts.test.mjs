@@ -66,29 +66,29 @@ describe("post-merge scripts", () => {
         kind: "features",
         slug: "post-roundtrip",
         prompt: "x".repeat(240),
-        post: ["script:gen hello", "script:sync"],
+        post: ["gen hello", "sync"],
       });
       const issue = findIssue(l, "post-roundtrip");
-      assert.deepEqual(issue.post, ["script:gen hello", "script:sync"]);
-      assert.match(readFileSync(issue.path, "utf8"), /^post: script:gen hello, script:sync$/m);
+      assert.deepEqual(issue.post, ["gen hello", "sync"]);
+      assert.match(readFileSync(issue.path, "utf8"), /^post: gen hello, sync$/m);
 
       const updated = updateIssueContents(l, "post-roundtrip", {
         prompt: issue.body,
-        post: ["script:gen world"],
+        post: ["gen world"],
       });
-      assert.deepEqual(updated.post, ["script:gen world"]);
+      assert.deepEqual(updated.post, ["gen world"]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
 
   it("rejects post scripts on ideas and non-script entries", () => {
-    assert.equal(postScriptErrors("features", ["script:gen a --voice claire"]).length, 0);
-    assert.match(postScriptErrors("ideas", ["script:gen"])[0], /never merges/);
+    assert.equal(postScriptErrors("features", ["gen a --voice claire"]).length, 0);
+    assert.match(postScriptErrors("ideas", ["gen"])[0], /never merges/);
     assert.match(postScriptErrors("features", ["make:build"])[0], /not a post script/);
     assert.throws(
       () => resolvePostScripts({ id: "x", kind: "features", goal: "g", context: [], constraints: [], acceptance: [], post: [{ command: "make:build" }] }),
-      /must be script:<name>/,
+      /entries must be <name>/,
     );
   });
 
@@ -100,7 +100,7 @@ describe("post-merge scripts", () => {
         kind: "features",
         slug: "post-runs",
         prompt: "x".repeat(240),
-        post: ["script:gen hello", "script:sync"],
+        post: ["gen hello", "sync"],
       });
       const issue = findIssue(l, "post-runs");
       const outcome = await runIssuePostScripts(l, issue);
@@ -123,7 +123,7 @@ describe("post-merge scripts", () => {
         kind: "features",
         slug: "post-fails",
         prompt: "x".repeat(240),
-        post: ["script:gen hello", "script:broken", "script:sync"],
+        post: ["gen hello", "broken", "sync"],
       });
       const outcome = await runIssuePostScripts(l, findIssue(l, "post-fails"));
       assert.equal(outcome.ran, true);
@@ -140,18 +140,18 @@ describe("post-merge scripts", () => {
     const root = repo();
     try {
       const l = layout(root);
-      // Remove Trust for sync.sh: the post script must not execute.
+      writeIssue(l, {
+        kind: "features",
+        slug: "post-untrusted",
+        prompt: "x".repeat(240),
+        post: ["sync"],
+      });
+      // Remove Trust for sync.sh after curation: the post script must not execute.
       writeFileSync(
         join(root, ".machine_code", "allowed_scripts.toml"),
         '[[script]]\npath = "scripts/gen.sh"\n',
         "utf8",
       );
-      writeIssue(l, {
-        kind: "features",
-        slug: "post-untrusted",
-        prompt: "x".repeat(240),
-        post: ["script:sync"],
-      });
       const outcome = await runIssuePostScripts(l, findIssue(l, "post-untrusted"));
       assert.equal(outcome.ran, true);
       assert.equal(outcome.passed, false);
@@ -162,12 +162,31 @@ describe("post-merge scripts", () => {
     }
   });
 
+  it("refuses to curate a post script that allowed_scripts.toml does not list", () => {
+    const root = repo();
+    try {
+      const l = layout(root);
+      assert.throws(
+        () =>
+          writeIssue(l, {
+            kind: "features",
+            slug: "post-untrusted-write",
+            prompt: "x".repeat(240),
+            post: ["nope"],
+          }),
+        /"nope" is not a trusted script/,
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("never runs post scripts for ideas", async () => {
     const root = repo();
     try {
       const l = layout(root);
       writeIssue(l, { kind: "features", slug: "post-idea", prompt: "x".repeat(240) });
-      const issue = { ...findIssue(l, "post-idea"), kind: "ideas", post: ["script:gen hello"] };
+      const issue = { ...findIssue(l, "post-idea"), kind: "ideas", post: ["gen hello"] };
       const outcome = await runIssuePostScripts(l, issue);
       assert.equal(outcome.ran, false);
       assert.equal(outcome.passed, true);

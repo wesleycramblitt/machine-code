@@ -35,6 +35,7 @@ import {
   findIssueUnder,
   moveIssue,
   moveRemoteIssue,
+  allowScriptErrors,
   postScriptErrors,
   parseKind,
   safeIssuePath,
@@ -323,8 +324,9 @@ export function issueCommands(root: string): CommandSpec[] {
         depends: { type: "string", description: "Comma-separated dependency slugs." },
         files: { type: "string", required: true, description: "REQUIRED for features/bugs: comma-separated repo paths or globs the issue touches." },
         tags: { type: "string", description: "Comma-separated tags." },
-        acceptance: { type: "string", required: true, description: "REQUIRED for features/bugs: comma-separated gate commands from .machine_code/gates.toml (e.g. gate:build)." },
-        post: { type: "string", description: "Optional comma-separated post-merge scripts: work that must always run after this issue merges (e.g. \"script:sync, script:release\"). Each entry: script:<name> followed by argv tokens (no commas/quoting inside an entry). Features/bugs only." },
+        acceptance: { type: "string", required: true, description: "REQUIRED for features/bugs: comma-separated gate names from .machine_code/gates.toml (e.g. build, test)." },
+        allow: { type: "string", description: "Optional comma-separated script names allowed for this issue's runs only (allow once, not Trust). Use only when the work needs a reusable command that is missing from allowed_scripts.toml. Features/bugs only." },
+        post: { type: "string", description: "Optional comma-separated post-merge scripts: work that must always run after this issue merges (e.g. \"sync, release\"). Each entry: a script name from allowed_scripts.toml followed by argv tokens (no commas/quoting inside an entry). Features/bugs only." },
         verification: { type: "string", description: "direct | verified." },
         review: { type: "string", description: "none | human." },
         keywords: { type: "string", description: "Comma-separated search phrases." },
@@ -404,7 +406,7 @@ export function issueCommands(root: string): CommandSpec[] {
           return { text: "--verification must be direct|verified", isError: true };
         }
         // Features/bugs must name their footprint and gate explicitly. The
-        // plan layer would silently default these (gate:build, no files),
+        // plan layer would silently default these (build, no files),
         // which lets placeholders pass issue-curation:verify.
         if (kind !== "ideas") {
           const files = asList(args.files);
@@ -413,11 +415,14 @@ export function issueCommands(root: string): CommandSpec[] {
           }
           const acceptance = asList(args.acceptance);
           if (!acceptance || acceptance.length === 0) {
-            return { text: `issue:create requires acceptance for ${kind} (e.g. acceptance: "gate:build"); name the gate that proves it`, isError: true };
+            return { text: `issue:create requires acceptance for ${kind} (e.g. acceptance: "build"); name the gate that proves it`, isError: true };
           }
           const postEntries = asList(args.post) ?? [];
           const badPost = postScriptErrors(kind, postEntries);
           if (badPost.length > 0) return { text: badPost[0]!, isError: true };
+          const allowEntries = asList(args.allow) ?? [];
+          const badAllow = allowScriptErrors(kind, allowEntries);
+          if (badAllow.length > 0) return { text: badAllow[0]!, isError: true };
           const keywords = asList(args.keywords);
           if (!keywords || keywords.length === 0) {
             return {
@@ -440,6 +445,7 @@ export function issueCommands(root: string): CommandSpec[] {
             ...(asList(args.files) ? { files: asList(args.files)! } : {}),
             ...(asList(args.tags) ? { tags: asList(args.tags)! } : {}),
             ...(asList(args.acceptance) ? { acceptance: asList(args.acceptance)! } : {}),
+            ...(asList(args.allow) ? { allow: asList(args.allow)! } : {}),
             ...(asList(args.post) ? { post: asList(args.post)! } : {}),
             ...(asList(args.keywords) ? { keywords: asList(args.keywords)! } : {}),
             ...(asList(args.references) ? { references: asList(args.references)! } : {}),
@@ -479,7 +485,8 @@ export function issueCommands(root: string): CommandSpec[] {
         files: { type: "string", description: "Comma-separated repo paths or globs." },
         tags: { type: "string", description: "Comma-separated tags." },
         acceptance: { type: "string", description: "Comma-separated gate commands." },
-        post: { type: "string", description: "Comma-separated post-merge scripts (script:<name> [argv…] entries) the runner executes on main after merge. Empty clears." },
+        allow: { type: "string", description: "Comma-separated script names allowed for this issue's runs only (allow once, not Trust). Empty clears." },
+        post: { type: "string", description: "Comma-separated post-merge scripts (<name> [argv…] entries) the runner executes on main after merge. Empty clears." },
         verification: { type: "string", description: "direct | verified." },
         review: { type: "string", description: "none | human." },
         keywords: { type: "string", description: "Comma-separated search phrases." },
@@ -551,6 +558,7 @@ export function issueCommands(root: string): CommandSpec[] {
             args.depends !== undefined ||
             args.files !== undefined ||
             args.acceptance !== undefined ||
+            args.allow !== undefined ||
             args.post !== undefined ||
             args.keywords !== undefined ||
             verificationRaw !== undefined ||
@@ -563,6 +571,7 @@ export function issueCommands(root: string): CommandSpec[] {
               ...(args.depends !== undefined ? { depends: asList(args.depends) ?? [] } : {}),
               ...(args.files !== undefined ? { files: asList(args.files) ?? [] } : {}),
               ...(args.acceptance !== undefined ? { acceptance: asList(args.acceptance) ?? [] } : {}),
+              ...(args.allow !== undefined ? { allow: asList(args.allow) ?? [] } : {}),
               ...(args.post !== undefined ? { post: asList(args.post) ?? [] } : {}),
               ...(args.keywords !== undefined ? { keywords: asList(args.keywords) ?? [] } : {}),
               ...(verificationRaw ? { verification: verificationRaw as "direct" | "verified" } : {}),

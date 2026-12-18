@@ -18,7 +18,7 @@ import { issueCurationVerifyCommand } from "./issue-curation.js";
 import { referenceVerifyCommand } from "./reference-verify.js";
 import { processCommands } from "./processes.js";
 import { runCommands } from "./runs.js";
-import { scriptCommands } from "./scripts.js";
+import { requestSpec, scriptCommands } from "./scripts.js";
 import { vcsConflictsCommand, vcsMergeAbortCommand, vcsResolveCommand } from "./vcs.js";
 import type { Layout } from "../paths.js";
 
@@ -389,6 +389,15 @@ export interface CommandContext {
   /** Script names allowed for this run only (composer "Allow once"). Trusted
    * scripts come from allowed_scripts.toml instead; neither is passed to gates. */
   scriptAllow?: readonly string[];
+  /** Run recorder, for commands that surface a question to the human. */
+  recorder?: import("../state/runs.js").RunRecorder;
+  /** Checkpoint pending run state before waiting on a human answer. */
+  suspend?: () => void;
+  /** False when this run has no human channel (autonomous: the ask tool is
+   * absent). Commands that need approval must refuse instead of waiting. */
+  canAsk?: boolean;
+  /** Abort signal of the current tool call, so a wait ends on interrupt. */
+  signal?: AbortSignal;
 }
 
 /** Param-confusion redirects: find and read share one workflow and models carry
@@ -619,6 +628,9 @@ export function allCommands(
   if (options.scriptsRoot) {
     for (const [k, v] of scriptCommands(options.scriptsRoot)) out.set(k, v);
   }
+  // Requesting one untrusted script is part of the script surface, but not a
+  // `script:*` command: the composer's scripts tab lists only real scripts.
+  out.set("core:script-request", requestSpec(layout.repoRoot));
   // Repo-defined gates: `gate:<key>` for every configured key.
   for (const key of gateKeys(layout.repoRoot)) out.set(`gate:${key}`, gateSpec(key));
   return out;

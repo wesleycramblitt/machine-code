@@ -384,6 +384,10 @@ export async function cmdRun(argv: string[]): Promise<number> {
       contextInclude.references = [...new Set([...(contextInclude.references ?? []), ...attachedIssue.references])];
     }
   }
+  // Issue-curated `allow:` scripts join the run-only flag (never Trust): the
+  // issue may pre-authorize named scripts for its own runs. Trust still
+  // lives in allowed_scripts.toml.
+  const runScriptAllow = [...new Set([...scriptAllow, ...(attachedIssue?.allow ?? [])])];
   // A feature's satisfied dependencies are part of its contract. Seed their
   // issue bodies as background and their changed files as evidence so the
   // engineer does not rediscover the dependency's symbols and call sites.
@@ -1170,7 +1174,7 @@ export async function cmdRun(argv: string[]): Promise<number> {
       ...(seedRanges.length > 0 ? { seedRanges } : {}),
       ...(symbolsMaxChars !== undefined ? { symbolsMaxChars } : {}),
       skipMap,
-      ...(scriptAllow.length > 0 ? { scriptAllow } : {}),
+      ...(runScriptAllow.length > 0 ? { scriptAllow: runScriptAllow } : {}),
       skillExcludes,
       signal: abort.signal,
       ...(issueGates ? { gates: issueGates } : {}),
@@ -1225,7 +1229,7 @@ export async function cmdRun(argv: string[]): Promise<number> {
       ...(seedRanges.length > 0 ? { seedRanges } : {}),
       ...(symbolsMaxChars !== undefined ? { symbolsMaxChars } : {}),
       skipMap,
-      ...(scriptAllow.length > 0 ? { scriptAllow } : {}),
+      ...(runScriptAllow.length > 0 ? { scriptAllow: runScriptAllow } : {}),
       skillExcludes,
       signal: abort.signal,
       ...(issueGates ? { gates: issueGates } : {}),
@@ -1835,6 +1839,7 @@ export async function cmdResume(id: string | undefined, argv: string[]): Promise
     signal: abort.signal,
     initialMessages,
     startMode,
+    ...(resumeIssue && resumeIssue.allow.length > 0 ? { scriptAllow: resumeIssue.allow } : {}),
     ...(resumeGates && resumeGates.length > 0 ? { gates: resumeGates } : {}),
   });
   await shutdownAll().catch(() => {});

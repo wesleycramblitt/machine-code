@@ -6,6 +6,8 @@
  *   Keywords[w]:      (always visible)
  *   Depends[d]:       (always visible)
  *   Acceptance Gates[a]: (always visible, features/bugs only)
+ *   Allow Scripts[l]: (features/bugs only)
+ *   Post Scripts[s]: (features/bugs only)
  *   Verification[v]:  (always visible, features/bugs only)
  *   Review[r]:        (always visible)
  *   ┌─ bordered prompt box ─┐
@@ -61,6 +63,7 @@ export function renderIssueComposer(props: IssueComposerProps): IssueComposerFra
   above.push(fieldLine("f", "Files", settings.files, fieldEdit === "files" ? fieldCursor : null, cols));
   above.push(fieldLine("a", "Acceptance Gates", settings.acceptance, fieldEdit === "acceptance" ? fieldCursor : null, cols));
   if (settings.kind !== "ideas" && settings.kind !== "references") {
+    above.push(fieldLine("l", "Allow Scripts", settings.allow, fieldEdit === "allow" ? fieldCursor : null, cols));
     above.push(fieldLine("s", "Post Scripts", settings.post, fieldEdit === "post" ? fieldCursor : null, cols));
   }
   if (settings.kind !== "ideas" && settings.kind !== "references") {

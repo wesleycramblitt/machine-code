@@ -7,7 +7,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -19,6 +19,8 @@ describe("satisfiedDepends", () => {
   it("returns done issues and researched ideas, not pending or missing slugs", () => {
     const root = mkdtempSync(join(tmpdir(), "mc-depends-"));
     const l = layout(root);
+    mkdirSync(join(root, ".machine_code"), { recursive: true });
+    writeFileSync(join(root, ".machine_code", "gates.toml"), '[gates]\nbuild = "true"\n', "utf8");
     try {
       writeIssue(l, {
         kind: "features",
@@ -26,7 +28,7 @@ describe("satisfiedDepends", () => {
         status: "done",
         prompt: "x".repeat(40),
         files: ["src/a.ts"],
-        acceptance: ["script:build"],
+        acceptance: ["build"],
       });
       writeIssue(l, {
         kind: "ideas",
@@ -39,14 +41,14 @@ describe("satisfiedDepends", () => {
         slug: "dep-pending",
         prompt: "x".repeat(40),
         files: ["src/b.ts"],
-        acceptance: ["script:build"],
+        acceptance: ["build"],
       });
       writeIssue(l, {
         kind: "features",
         slug: "dependent",
         prompt: "x".repeat(40),
         files: ["src/c.ts"],
-        acceptance: ["script:build"],
+        acceptance: ["build"],
         depends: ["dep-done", "dep-idea", "dep-pending", "missing"],
         keywords: ["CartTotal"],
       });

@@ -87,6 +87,9 @@ const TEMPLATES: Record<string, string> = {
     "# [[script]]",
     '# name = "quick-build"',
     '# command = "make -j4"',
+    "#",
+    "# Optional usage documents the argv shape for agents (`command describe`):",
+    "# usage = \"<target> [--voice <name>]\"",
     "",
   ].join("\n"),
   "RULES.md": [

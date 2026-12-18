@@ -74,8 +74,10 @@ export function withSyncGate(gates: readonly GateSpec[], baseBranch?: string): G
  * Only the issue's explicit acceptance list is used. No implicit gates.
  * If the issue has no acceptance, the change completes directly.
  *
- * Gate names are dispatched as written; `gate:build`/`gate:test` read their
- * shell text from `.machine_code/gates.toml` (no Makefile, no script names).
+ * Acceptance entries are bare gate keys (`build`, `test`, a custom key from
+ * gates.toml); dispatch prefixes `gate:`. An entry that already carries a
+ * prefix (a legacy `gate:build` file, a curation command) is dispatched
+ * as written.
  */
 export function resolveGates(
   packet: TaskPacket,
@@ -91,26 +93,27 @@ export function resolveGates(
     return [{ command: "reference:verify", args: {}, required: true }];
   }
   return packet.acceptance.map((a) => ({
-    command: a.command,
+    command: a.command.includes(":") ? a.command : `${GATE_PREFIX}${a.command}`,
     args: a.args ?? {},
     required: true,
   }));
 }
 
 /**
- * Parse one `post:` entry: `script:<name> [argv…]` (whitespace-split;
- * argv tokens carry no commas or quotes — entries are comma-separated
- * in the issue header). Throws on anything that is not a script name.
+ * Parse one `post:` entry: `<name> [argv…]` (whitespace-split; argv tokens
+ * carry no commas or quotes — entries are comma-separated in the issue
+ * header). Throws on anything that is not a script name. The returned
+ * command is the dispatch name `script:<name>`.
  */
 export function parsePostEntry(entry: string): { command: string; argv: string[] } {
   const tokens = entry.trim().split(/\s+/).filter(Boolean);
-  const [command = "", ...argv] = tokens;
-  if (!/^script:[a-z0-9][a-z0-9._-]*$/i.test(command)) {
+  const [name = "", ...argv] = tokens;
+  if (!/^[a-z0-9][a-z0-9._-]*$/i.test(name)) {
     throw new Error(
-      `bad post script ${JSON.stringify(entry.trim())}: entries must be script:<name> [argv…]`,
+      `bad post script ${JSON.stringify(entry.trim())}: entries must be <name> [argv…], a script name from allowed_scripts.toml`,
     );
   }
-  return { command, argv };
+  return { command: `script:${name}`, argv };
 }
 
 /**
@@ -128,7 +131,7 @@ export function resolvePostScripts(packet: TaskPacket): GateSpec[] {
   return (packet.post ?? []).map((entry) => {
     if (!/^script:[a-z0-9][a-z0-9._-]*$/i.test(entry.command)) {
       throw new Error(
-        `bad post script ${JSON.stringify(entry.command)}: entries must be script:<name> [argv…]`,
+        `bad post script ${JSON.stringify(entry.command)}: entries must be <name> [argv…]`,
       );
     }
     return {

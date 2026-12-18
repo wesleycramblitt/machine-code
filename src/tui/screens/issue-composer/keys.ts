@@ -14,6 +14,7 @@ const PRIORITY_CYCLE = ["low", "medium", "high"] as const;
 function setField(s: NewIssueSettings, field: string, value: string): void {
   switch (field) {
     case "acceptance": s.acceptance = value; break;
+    case "allow": s.allow = value; break;
     case "post": s.post = value; break;
     case "tags": s.tags = value; break;
     case "depends": s.depends = value; break;
@@ -26,6 +27,7 @@ function setField(s: NewIssueSettings, field: string, value: string): void {
 function getField(s: NewIssueSettings, field: string): string {
   switch (field) {
     case "acceptance": return s.acceptance;
+    case "allow": return s.allow;
     case "post": return s.post;
     case "tags": return s.tags;
     case "depends": return s.depends;
@@ -39,7 +41,7 @@ function getField(s: NewIssueSettings, field: string): string {
 export function defaultAcceptance(kind: string, verification: string): string {
   if (kind === "ideas") return "issue-curation:verify";
   if (kind === "references") return "reference:verify";
-  return verification === "verified" ? "gate:build, gate:test" : "gate:build";
+  return verification === "verified" ? "build, test" : "build";
 }
 
 export function handleIssueComposerKeys(s: TuiState, ctx: KeyServices, data: string): boolean {
@@ -116,7 +118,7 @@ export function handleIssueComposerKeys(s: TuiState, ctx: KeyServices, data: str
   // ── Normal mode ──
   if (data === ":") { s.newIssueColon = true; ctx.draw(); return true; }
   if (data === "\x1b") {
-    if (s.newIssue.prompt.trim() || s.newIssue.tags.trim() || s.newIssue.keywords.trim() || s.newIssue.depends.trim() || s.newIssue.files.trim() || s.newIssue.acceptance.trim() || s.newIssue.post.trim()) {
+    if (s.newIssue.prompt.trim() || s.newIssue.tags.trim() || s.newIssue.keywords.trim() || s.newIssue.depends.trim() || s.newIssue.files.trim() || s.newIssue.acceptance.trim() || s.newIssue.allow.trim() || s.newIssue.post.trim()) {
       s.newIssueConfirm = true;
       ctx.notify("discard unsaved issue? press y to discard and exit, esc to stay");
     } else {
@@ -135,9 +137,12 @@ export function handleIssueComposerKeys(s: TuiState, ctx: KeyServices, data: str
     s.newIssue.kind = KIND_CYCLE[(idx + 1) % KIND_CYCLE.length]!;
     s.newIssue.verification = "direct";
     s.newIssue.acceptance = defaultAcceptance(s.newIssue.kind, "direct");
-    // Ideas and references never merge implementation work: post scripts
-    // belong on the features/bugs they produce.
-    if (s.newIssue.kind === "ideas" || s.newIssue.kind === "references") s.newIssue.post = "";
+    // Ideas and references never merge implementation work: allow/post
+    // scripts belong on the features/bugs they produce.
+    if (s.newIssue.kind === "ideas" || s.newIssue.kind === "references") {
+      s.newIssue.post = "";
+      s.newIssue.allow = "";
+    }
     ctx.notify(`kind: ${s.newIssue.kind}`);
     ctx.draw();
     return true;
@@ -195,6 +200,14 @@ export function handleIssueComposerKeys(s: TuiState, ctx: KeyServices, data: str
     s.newIssue.verification = cycle[(idx + 1) % cycle.length]!;
     s.newIssue.acceptance = defaultAcceptance(s.newIssue.kind, s.newIssue.verification);
     ctx.notify(`verification: ${s.newIssue.verification}`);
+    ctx.draw();
+    return true;
+  }
+  if (data === "l" && s.newIssue.kind !== "ideas" && s.newIssue.kind !== "references") {
+    s.newIssueFieldEdit = "allow";
+    s.newIssueFieldUndo = s.newIssue.allow;
+    s.newIssueFieldCursor = s.newIssue.allow.length;
+    ctx.notify("edit allow-once scripts (bare script names), Enter to confirm, Esc to cancel");
     ctx.draw();
     return true;
   }

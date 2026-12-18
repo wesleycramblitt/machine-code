@@ -21,7 +21,7 @@
  *
  *   priority: high
  *   tags: tui, perf
- *   acceptance: gate:build
+ *   acceptance: build
  *
  *   # Make lookups fast
  *
@@ -34,7 +34,8 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync } from "node:fs";
 import { randomBytes, createHash } from "node:crypto";
 import { join, relative, resolve, sep } from "node:path";
-import { hasGate } from "../gates-config.js";
+import { gateKeys, hasGate } from "../gates-config.js";
+import { readScriptsConfig } from "../scripts-config.js";
 import { ensureParentIgnore, scheduleCommit } from "../meta-repo.js";
 import type { Layout } from "../paths.js";
 import { slugify } from "./slug.js";
@@ -96,16 +97,20 @@ export const CURATION_GATES: readonly string[] = [
   "reference:verify",
 ];
 
-/** Trim gate names; nothing is renamed — the names in an issue are the
- * commands the runner dispatches. */
+/** Trim gate names; nothing is renamed. An issue's acceptance holds bare
+ * gate keys (`build`, `test`, a custom key) from `gates.toml`; the runner
+ * prefixes `gate:` when it dispatches them. */
 export function normalizeAcceptance(gates: readonly string[]): string[] {
   return gates
     .map((gate) => gate.trim())
     .filter((gate) => gate.length > 0);
 }
 
-/** Acceptance entries that are illegal for a kind. Empty means the list is fine. */
-export function gateErrors(kind: IssueKind, acceptance: readonly string[]): string[] {
+/** Acceptance entries that are illegal for a kind. Empty means the list is fine.
+ * Pass `gates` (the repo's configured gate keys) to also require that every
+ * feature/bug entry names a gate that exists: acceptance is gate names, never
+ * arbitrary commands. */
+export function gateErrors(kind: IssueKind, acceptance: readonly string[], gates?: readonly string[]): string[] {
   if (kind === "ideas") {
     // An idea is research, not implementation. A build/test gate on it makes
     // an architect run try to satisfy the engineer's contract.
@@ -124,12 +129,26 @@ export function gateErrors(kind: IssueKind, acceptance: readonly string[]): stri
           `${gate} is not a reference gate; a reference issue may only run reference:verify`,
       );
   }
-  return acceptance
+  const errors = acceptance
     .filter((gate) => CURATION_GATES.includes(gate))
     .map(
       (gate) =>
-        `${gate} proves a curation run, not a build — features/bugs need an acceptance gate that proves the code (e.g. gate:build)`,
+        `${gate} proves a curation run, not a build — features/bugs need an acceptance gate that proves the code (e.g. build)`,
     );
+  if (gates) {
+    for (const gate of acceptance) {
+      if (CURATION_GATES.includes(gate) || gates.includes(gate)) continue;
+      const hint = gate.startsWith("gate:")
+        ? `; use "${gate.slice("gate:".length)}"`
+        : gate.includes(":")
+          ? "; acceptance holds gate names from gates.toml, not commands"
+          : "";
+      errors.push(
+        `"${gate}" is not a gate in this repo (gates.toml${gates.length > 0 ? `: ${gates.join(", ")}` : " declares no [gates]"})${hint}`,
+      );
+    }
+  }
+  return errors;
 }
 
 /** Slugs that sit on a `depends:` cycle. Self-dependencies are ignored
@@ -241,6 +260,10 @@ export interface Issue {
    * must always run after this issue's changes land on main, executed
    * runner-owned in declaration order. Empty unless declared. */
   post: string[];
+  /** Script names allowed for this issue's runs only (allow once, never
+   * Trust). Curated by the architect when the work needs a command that is
+   * not in allowed_scripts.toml yet. Empty unless declared. */
+  allow: string[];
   title: string;
 }
 
@@ -304,7 +327,7 @@ export function safeIssuePath(layout: Layout, rel: string): string | null {
 
 /** Metadata keys allowed in the condensed `key: value` header. Anything else
  * (e.g. `Fix: the parser`) is body text, so a bare prompt never misparses. */
-const META_KEYS = new Set(["id", "branch", "commit", "priority", "review", "tags", "keywords", "references", "depends", "files", "acceptance", "verification", "post"]);
+const META_KEYS = new Set(["id", "branch", "commit", "priority", "review", "tags", "keywords", "references", "depends", "files", "acceptance", "verification", "allow", "post"]);
 
 function stripQuotes(value: string): string {
   if (value.length >= 2) {
@@ -398,7 +421,7 @@ function toAcceptance(front: Record<string, unknown>): string[] {
   return [];
 }
 
-/** Post-merge script entries, verbatim (command + argv tokens). Unlike
+/** Post-merge script entries, verbatim (script name + argv tokens). Unlike
  * acceptance entries these are not gate names: no normalization beyond
  * whitespace, so argv survives the round-trip. */
 function toPost(front: Record<string, unknown>): string[] {
@@ -413,23 +436,63 @@ function toPost(front: Record<string, unknown>): string[] {
     .filter((entry) => entry.length > 0 && !/^(undefined|null)$/i.test(entry));
 }
 
+/** Run-scoped allow entries: bare script names, verbatim. */
+function toAllow(front: Record<string, unknown>): string[] {
+  const raw =
+    typeof front.allow === "string"
+      ? front.allow.split(",")
+      : Array.isArray(front.allow)
+        ? front.allow.filter((entry): entry is string => typeof entry === "string")
+        : [];
+  return raw
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0 && !/^(undefined|null)$/i.test(entry));
+}
+
+/** Allow-once entries that are illegal for a kind. Empty means fine:
+ * features/bugs may pre-authorize scripts for their own runs; ideas and
+ * references never run repo scripts, so an allow list on them is wrong. */
+export function allowScriptErrors(kind: IssueKind, allow: readonly string[]): string[] {
+  if (allow.length === 0) return [];
+  if (kind === "ideas" || kind === "references") {
+    return [`allow scripts are for runnable work; a ${kind} issue never runs repo scripts`];
+  }
+  return allow
+    .filter((entry) => !/^[a-z0-9][a-z0-9._-]*$/i.test(entry.trim()))
+    .map(
+      (entry) =>
+        `${entry} is not a script name; allow: entries are bare names from the command index (script:<name>)`,
+    );
+}
+
 /** Post-merge entries that are illegal for a kind. Empty means fine:
- * features/bugs may declare `script:<name> [argv…]` entries; ideas and
- * references never merge implementation work, so a post list on them is
- * always wrong. */
-export function postScriptErrors(kind: IssueKind, post: readonly string[]): string[] {
+ * features/bugs may declare `<name> [argv…]` entries naming a script; ideas
+ * and references never merge implementation work, so a post list on them is
+ * always wrong. Pass `scripts` (the allowed_scripts.toml names) to also
+ * require that each entry names a trusted script. */
+export function postScriptErrors(kind: IssueKind, post: readonly string[], scripts?: readonly string[]): string[] {
   if (post.length === 0) return [];
   if (kind === "ideas" || kind === "references") {
     return [
       `post scripts run after a merge; a ${kind} issue never merges implementation work — move them to its features/bugs`,
     ];
   }
-  return post
-    .filter((entry) => !/^script:[a-z0-9][a-z0-9._-]*$/i.test(entry.trim().split(/\s+/)[0] ?? ""))
+  const errors = post
+    .filter((entry) => !/^[a-z0-9][a-z0-9._-]*$/i.test(entry.trim().split(/\s+/)[0] ?? ""))
     .map(
       (entry) =>
-        `${entry} is not a post script — entries must be script:<name> [argv…] (gates.toml gates belong in acceptance:)`,
+        `${entry} is not a post script — entries must be <name> [argv…], a script name from allowed_scripts.toml (gates.toml gates belong in acceptance:)`,
     );
+  if (scripts) {
+    for (const entry of post) {
+      const name = entry.trim().split(/\s+/)[0] ?? "";
+      if (!/^[a-z0-9][a-z0-9._-]*$/i.test(name) || scripts.includes(name)) continue;
+      errors.push(
+        `"${name}" is not a trusted script; allowed_scripts.toml lists: ${scripts.length > 0 ? scripts.join(", ") : "(none)"}`,
+      );
+    }
+  }
+  return errors;
 }
 
 /** One-line rendering of a prompt for picker rows and summary lists.
@@ -472,7 +535,7 @@ function serializeIssueFile(front: Record<string, unknown>, body: string): strin
     lines.push(`review: ${front.review}`);
   }
   if (front.verification === "verified") lines.push("verification: verified");
-  for (const key of ["depends", "files", "tags", "acceptance", "post"] as const) {
+  for (const key of ["depends", "files", "tags", "acceptance", "allow", "post"] as const) {
     const value = list(front[key]);
     if (value) lines.push(`${key}: ${value}`);
   }
@@ -598,6 +661,7 @@ export function readIssueUnder(root: string, kind: IssueKind, status: IssueStatu
     verification: front.verification === "verified" ? "verified" : "direct",
     acceptance: toAcceptance(front),
     post: toPost(front),
+    allow: toAllow(front),
     title: titleOf(slug, body),
   };
 }
@@ -668,8 +732,10 @@ export interface NewIssueInput {
   review?: ReviewMode;
   verification?: "direct" | "verified";
   acceptance?: string[];
-  /** Post-merge script entries (`script:<name> [argv…]`). */
+  /** Post-merge script entries (`<name> [argv…]`, a trusted script). */
   post?: string[];
+  /** Script names allowed for this issue's runs only (allow once). */
+  allow?: string[];
   keywords?: string[];
   /** Exact central-store citations linked into any run created from this issue. */
   references?: string[];
@@ -738,13 +804,16 @@ export function writeIssueAt(
   const requested = normalizeAcceptance(
     input.acceptance ?? [],
   );
-  const badGates = gateErrors(input.kind, requested);
+  const badGates = gateErrors(input.kind, requested, gateKeys(root));
   if (badGates.length > 0) throw new Error(badGates[0]!);
   const post = (input.post ?? [])
     .map((entry) => entry.trim().split(/\s+/).filter(Boolean).join(" "))
     .filter(Boolean);
-  const badPost = postScriptErrors(input.kind, post);
+  const badPost = postScriptErrors(input.kind, post, readScriptsConfig(root).entries.map((entry) => entry.name));
   if (badPost.length > 0) throw new Error(badPost[0]!);
+  const allow = (input.allow ?? []).map((entry) => entry.trim()).filter(Boolean);
+  const badAllow = allowScriptErrors(input.kind, allow);
+  if (badAllow.length > 0) throw new Error(badAllow[0]!);
   let acceptance =
     requested.length > 0
       ? requested
@@ -753,10 +822,10 @@ export function writeIssueAt(
         : input.kind === "references"
           ? ["reference:verify"]
           : hasGate(root, "build")
-            ? ["gate:build"]
+            ? ["build"]
             : [];
-  if (verification === "verified" && hasGate(root, "test") && !acceptance.includes("gate:test")) {
-    acceptance = [...acceptance, "gate:test"];
+  if (verification === "verified" && hasGate(root, "test") && !acceptance.includes("test")) {
+    acceptance = [...acceptance, "test"];
   }
   const front: Record<string, unknown> = {
     id,
@@ -768,6 +837,7 @@ export function writeIssueAt(
     ...(input.keywords && input.keywords.length > 0 ? { keywords: input.keywords } : {}),
     ...(input.references && input.references.length > 0 ? { references: input.references } : {}),
     ...(acceptance.length > 0 ? { acceptance } : {}),
+    ...(allow.length > 0 ? { allow } : {}),
     ...(post.length > 0 ? { post } : {}),
     ...(verification === "verified" ? { verification } : {}),
     ...(input.review && input.review !== "none" ? { review: input.review } : {}),
@@ -849,6 +919,7 @@ interface ContentsPatch {
   files?: string[];
   acceptance?: string[];
   post?: string[];
+  allow?: string[];
   keywords?: string[];
   verification?: "direct" | "verified";
   review?: ReviewMode;
@@ -886,7 +957,7 @@ function updateIssueContentsUnder(
   }
   if (patch.acceptance !== undefined) {
     const next = normalizeAcceptance(patch.acceptance);
-    const badGates = gateErrors(issue.kind, next);
+    const badGates = gateErrors(issue.kind, next, gateKeys(root));
     if (badGates.length > 0) throw new Error(badGates[0]!);
     // Curation issues always carry their curation gate. An empty list would
     // let the run close without proving it produced an artifact.
@@ -905,10 +976,17 @@ function updateIssueContentsUnder(
     const next = patch.post
       .map((entry) => entry.trim().split(/\s+/).filter(Boolean).join(" "))
       .filter(Boolean);
-    const badPost = postScriptErrors(issue.kind, next);
+    const badPost = postScriptErrors(issue.kind, next, readScriptsConfig(root).entries.map((entry) => entry.name));
     if (badPost.length > 0) throw new Error(badPost[0]!);
     if (next.length > 0) front.post = next;
     else delete front.post;
+  }
+  if (patch.allow !== undefined) {
+    const next = patch.allow.map((entry) => entry.trim()).filter(Boolean);
+    const badAllow = allowScriptErrors(issue.kind, next);
+    if (badAllow.length > 0) throw new Error(badAllow[0]!);
+    if (next.length > 0) front.allow = next;
+    else delete front.allow;
   }
   if (patch.keywords !== undefined) {
     if (patch.keywords.length > 0) front.keywords = patch.keywords;

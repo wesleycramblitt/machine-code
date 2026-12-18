@@ -404,7 +404,7 @@ An issue file is plain markdown whose text is the prompt. An **idea** can be
 a single sentence; a **feature/bug** created through `issue:create` must name
 its `files:`, `keywords:`, and `acceptance:`. Optional `key: value` header
 lines at the very top set metadata (`priority`, `review`, `files`, `keywords`,
-`tags`, `depends`, `acceptance`, `verification`, `todo`), followed by a blank
+`tags`, `depends`, `acceptance`, `allow`, `post`, `verification`, `todo`), followed by a blank
 line. `todo:` is a multi-line checklist: indented `- [ ]` / `- [x]` lines
 immediately follow it and belong to the header:
 
@@ -473,7 +473,20 @@ shape other coding agents use for long builds and generations. Scripts
 are not gates: acceptance gates are `gate:*` from
 `.machine_code/gates.toml`. Scripts must be listed in
 `.machine_code/allowed_scripts.toml` (Trust) or allowed once from the
-composer; everything else is blocked. A trusted script is also readable:
+composer; everything else is blocked. An entry may declare its argv shape as
+`usage = "<target> [--voice <name>]"`; `command describe script:<name>` shows
+it, so agents call the script correctly without reading its source. A
+feature/bug may pre-authorize named
+scripts for its own runs with the `allow:` header list (allow once, not Trust;
+the run merges it with `--allow-script`). During a run, an agent that genuinely
+needs a missing reusable command can request one with
+`command {action: "run", name: "core:script-request", args: {name, why}}`: the
+run pauses for a human decision (allow once, trust permanently, or deny), and a
+grant is recorded in the run dir so a resume keeps it. It is meant for missing
+reusable commands, never for routine shell steps. Requests apply to scripts that
+exist at HEAD: an inline `command` entry is Trust by definition (a human adds
+it), and a script created in the run tree cannot run in that run because the
+HEAD version executes. A trusted script is also readable:
 `inspect {query: "script:<name>"}` returns its source (or inline command text)
 even when the file lives outside the repo and outside every mount, so agents
 can understand how to use it. The runner executes gates after `finish`; models

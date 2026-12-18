@@ -40,17 +40,20 @@ export async function cmdRegates(id: string | undefined, argv: string[]): Promis
     return 0;
   }
 
-  // Resolve the gates first: a run with nothing to prove should fail before
-  // any worktree or repository state is touched.
+  // Resolve the gates first: a run with nothing to prove is an instant pass,
+  // but a run with no issue has no contract at all.
   const issue = summary.itemId ? findIssue(l, summary.itemId) : null;
+  if (!issue) fail(`run ${id} has no issue attached; nothing defines what to verify`);
   // Scripts are discovered from the HEAD repo root (trust is judged against
   // the committed tree) and execute from the tree being gated. The run
   // worktree is agent-editable, so worktree scripts must never enter a
   // command map (see src/commands/scripts.ts).
   const gateCommands = gateCommandMap(l);
-  const issueGates = issue ? resolveGates(issueToTaskPacket(issue), gateCommands) : [];
+  const issueGates = resolveGates(issueToTaskPacket(issue), gateCommands);
+  // No acceptance gate is an instant pass: the issue declares nothing to
+  // prove, so re-gating just lands the work. The sync gate still runs.
   if (issueGates.length === 0) {
-    fail(`run ${id} has no acceptance gates${issue ? "" : " (no issue attached)"}; nothing to verify`);
+    process.stdout.write(`run ${id}: issue has no acceptance gates; gates pass instantly\n`);
   }
   const gates = withSyncGate(issueGates, summary.baseBranch);
 

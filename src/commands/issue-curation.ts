@@ -29,6 +29,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CommandSpec } from "./registry.js";
 import { layout } from "../paths.js";
+import { gateKeys } from "../gates-config.js";
 import { cyclicDepends, gateErrors, listIssues, type Issue } from "../plan/issues.js";
 import { isDocPath } from "../docs.js";
 import { overlapFootprints } from "../plan/overlap.js";
@@ -197,13 +198,13 @@ export const issueCurationVerifyCommand: CommandSpec = {
               `(observable change, current state with file:line anchors, verification)`,
           );
         }
-        const badGates = gateErrors(changed.kind, changed.acceptance);
+        const badGates = gateErrors(changed.kind, changed.acceptance, gateKeys(ctx.repoRoot ?? ctx.root));
         for (const why of badGates) quality.push(`${changed.rel}: ${why}`);
         if (changed.files.length === 0) {
           quality.push(`${changed.rel}: missing files: — investigate and name the exact paths or globs`);
         }
         if (changed.acceptance.length === 0) {
-          quality.push(`${changed.rel}: missing acceptance: — name the gate that proves it (e.g. gate:build)`);
+          quality.push(`${changed.rel}: missing acceptance: — name the gate that proves it (e.g. build)`);
         }
         if (changed.keywords.length === 0) {
           quality.push(

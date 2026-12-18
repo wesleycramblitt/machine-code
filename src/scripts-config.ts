@@ -27,6 +27,9 @@ export interface AllowedScript {
   path?: string;
   /** Inline shell text, run with `sh -c`. */
   command?: string;
+  /** Declared argv shape (e.g. `<target> [--voice <name>]`), shown by
+   * `command describe` so agents need no source read to call it correctly. */
+  usage?: string;
 }
 
 export interface ScriptsConfig {
@@ -86,6 +89,7 @@ export function readScriptsConfig(repoRoot: string): ScriptsConfig {
     const rawPath = typeof entry.path === "string" ? entry.path.trim() : "";
     const rawCommand = typeof entry.command === "string" ? entry.command.trim() : "";
     const explicit = typeof entry.name === "string" ? entry.name.trim() : "";
+    const rawUsage = typeof entry.usage === "string" ? entry.usage.trim() : "";
     if (rawPath && rawCommand) {
       warnings.push(`allowed_scripts.toml: an entry has both path and command; skipping`);
       continue;
@@ -100,7 +104,8 @@ export function readScriptsConfig(repoRoot: string): ScriptsConfig {
       warnings.push(`allowed_scripts.toml: invalid script name ${JSON.stringify(name || explicit)}; skipping`);
       continue;
     }
-    entries.push(rawCommand ? { name, command: rawCommand } : { name, path: rawPath });
+    const usage = rawUsage ? { usage: rawUsage } : {};
+    entries.push(rawCommand ? { name, command: rawCommand, ...usage } : { name, path: rawPath, ...usage });
   }
   return { entries, warnings };
 }

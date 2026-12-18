@@ -78,6 +78,12 @@ export interface ToolContext {
   runDir?: string;
   /** Script names allowed for this run only (composer "Allow once"). */
   scriptAllow?: readonly string[];
+  /** Run recorder, for commands that surface a question to the human. */
+  recorder?: import("../state/runs.js").RunRecorder;
+  /** Checkpoint pending run state before waiting on a human answer. */
+  suspend?: () => void;
+  /** False when this run has no human channel (autonomous: no ask tool). */
+  canAsk?: boolean;
 }
 
 function ok(text: string): AgentToolResult<undefined> {
@@ -1951,7 +1957,7 @@ export function commandTool(ctx: ToolContext): AgentTool<typeof CommandParams> {
       "Run a typed command (core:* or allowlisted). No shell. list shows schemas, describe one, run it.",
     parameters: CommandParams,
     prepareArguments: (args) => cleanCommandArgs(args) as Static<typeof CommandParams>,
-    async execute(_id, params: Static<typeof CommandParams>) {
+    async execute(_id, params: Static<typeof CommandParams>, signal) {
       try {
         if (params.action === "list") {
           // A name with list means describe: the model wants one schema, and
@@ -2108,6 +2114,10 @@ export function commandTool(ctx: ToolContext): AgentTool<typeof CommandParams> {
             ...(ctx.issuePath ? { issuePath: ctx.issuePath } : {}),
             ...(ctx.runDir ? { runDir: ctx.runDir } : {}),
             ...(ctx.scriptAllow ? { scriptAllow: ctx.scriptAllow } : {}),
+            ...(ctx.recorder ? { recorder: ctx.recorder } : {}),
+            ...(ctx.suspend ? { suspend: ctx.suspend } : {}),
+            ...(ctx.canAsk !== undefined ? { canAsk: ctx.canAsk } : {}),
+            signal,
             changedFiles: ctx.state
               ? () => {
                   const seen = new Set<string>();

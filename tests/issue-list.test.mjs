@@ -20,9 +20,10 @@ function makeRoot() {
   const root = mkdtempSync(join(tmpdir(), "mc-issue-list-"));
   const dir = join(root, ".machine_code", "issues", "features", "todo");
   mkdirSync(dir, { recursive: true });
+  writeFileSync(join(root, ".machine_code", "gates.toml"), '[gates]\nbuild = "true"\n', "utf8");
   writeFileSync(
     join(dir, "sample-thing.md"),
-    "id: abc123\nbranch: mc/sample-thing-abc123\nfiles: src/a.ts\nacceptance: script:build\n\n# Sample thing\n\nDo the thing.\n",
+    "id: abc123\nbranch: mc/sample-thing-abc123\nfiles: src/a.ts\nacceptance: build\n\n# Sample thing\n\nDo the thing.\n",
     "utf8",
   );
   const ctx = { root, repoRoot: root, commands: new Map(), processes: undefined };
@@ -79,7 +80,7 @@ describe("issue:list filter validation", () => {
           slug: "no-keywords",
           prompt: "x".repeat(240),
           files: "src/a.ts",
-          acceptance: "script:build",
+          acceptance: "build",
         },
         ctx,
       );
@@ -93,7 +94,7 @@ describe("issue:list filter validation", () => {
           prompt: "x".repeat(240),
           files: "src/a.ts",
           keywords: "CartTotal, cart total, tax",
-          acceptance: "script:build",
+          acceptance: "build",
         },
         ctx,
       );

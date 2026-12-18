@@ -44,6 +44,7 @@ function setup() {
     [
       "[[script]]", 'path = "scripts/fast.sh"',
       "[[script]]", 'path = "scripts/slow.sh"',
+      'usage = "<job> [seconds]"',
       "[[script]]", 'path = "scripts/env.sh"',
       "",
     ].join("\n"),
@@ -79,6 +80,8 @@ describe("background script execution", () => {
     assert.equal(spec.backgroundable, true);
     assert.ok(spec.schema.background);
     assert.ok(spec.schema.argv);
+    // A declared usage is surfaced through describe, not hidden in the source.
+    assert.match(spec.schema.argv.description, /Declared usage: <job> \[seconds\]/);
   });
 
   it("runs a script in the foreground until exit (no wall-clock kill)", async () => {

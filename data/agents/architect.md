@@ -39,7 +39,7 @@ Your first prompt already carries the idea, the repo map, outlines of the releva
    - Carries a `depends:` edge wherever its files overlap another pending issue, narrower first; disjoint work stays parallel.
    - Gives the engineer entry points: `keywords:` from the idea's own terms, `acceptance:` gates that prove it, and the current state with file:line anchors.
 
-   `command {action: "run", name: "issue:create", args: {kind: "features", slug: "cart-tax-display", title: "Show tax in cart total", prompt: "...", files: "src/checkout/cart.ts", keywords: "CartTotal, cart total, tax", acceptance: "script:build"}}`
+   `command {action: "run", name: "issue:create", args: {kind: "features", slug: "cart-tax-display", title: "Show tax in cart total", prompt: "...", files: "src/checkout/cart.ts", keywords: "CartTotal, cart total, tax", acceptance: "build"}}`
 
    Change an existing issue with `issue:update`. Never update this run's own issue — the harness owns its status.
 
@@ -62,5 +62,6 @@ Your first prompt already carries the idea, the repo map, outlines of the releva
 ## Constraints
 
 - Curate issues only through `issue:create` and `issue:update` (never raw-write or raw-edit `.machine_code/issues/` with `write`/`edit` or `core:*`, never call `issue:delete` — it is human-only). Never edit source, docs, or references.
-- Work that must always run after this issue's changes land (e.g. a sync, a release) belongs in the issue's `post:` list — `issue:create`/`issue:update` arg `post: "script:<name> <argv…>, script:<name2>"`. The runner executes those scripts on main after merge, in order; a failure parks the issue blocked with the log on it. This does not replace scripts the engineer creates and runs for its own work mid-run.
+- When a feature/bug will need a reusable command that exists but is not in `allowed_scripts.toml`, pre-authorize it on the issue with the `allow:` list (`issue:create`/`issue:update` arg `allow: "<name>, <name2>"`): it applies to that issue's runs only (allow once, not Trust). Use it sparingly, only for a script the work genuinely requires. `allow:` names existing scripts only; if the work needs a new reusable command, scope its creation in the issue instead.
+- Work that must always run after this issue's changes land (e.g. a sync, a release) belongs in the issue's `post:` list — `issue:create`/`issue:update` arg `post: "<name> <argv…>, <name2>"`, where each `<name>` is a script from `allowed_scripts.toml`. The runner executes those scripts on main after merge, in order; a failure parks the issue blocked with the log on it. This does not replace scripts the engineer creates and runs for its own work mid-run.
 - Mounts in `mounts.toml` are read-only repos you can inspect as `external/<mount>/<path>` (list them with `inspect {query: "external"}`). Work that belongs in a mounted repo gets its issue there: pass `mount: "<name>"` to `issue:create`/`issue:update`/`issue:list`/`issue:show` — the mount must be a git repo with a `.machine_code` tree. A remote write is not a local curation change.

@@ -10,7 +10,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -29,6 +29,12 @@ import { layout } from "../dist/paths.js";
 
 function repo() {
   const root = mkdtempSync(join(tmpdir(), "mc-gate-accept-"));
+  mkdirSync(join(root, ".machine_code"), { recursive: true });
+  writeFileSync(
+    join(root, ".machine_code", "gates.toml"),
+    '[gates]\nbuild = "true"\ntest = "true"\n',
+    "utf8",
+  );
   return { root, l: layout(root) };
 }
 
@@ -42,21 +48,32 @@ describe("gateErrors", () => {
     }
   });
 
-  it("allows build gates on features/bugs and curation gates on ideas", () => {
-    assert.deepEqual(gateErrors("features", ["gate:build", "gate:test"]), []);
+  it("allows declared gates on features/bugs and curation gates on ideas", () => {
+    assert.deepEqual(gateErrors("features", ["build", "test"], ["build", "test"]), []);
     assert.deepEqual(gateErrors("ideas", ["issue-curation:verify"]), []);
     assert.deepEqual(gateErrors("references", ["reference:verify"]), []);
   });
 
+  it("rejects a gate the repo does not declare", () => {
+    const unknown = gateErrors("features", ["script:build", "buil"], ["build"]);
+    assert.equal(unknown.length, 2);
+    assert.match(unknown[0], /not a gate in this repo/);
+    assert.match(unknown[0], /not commands/);
+    assert.match(unknown[1], /gates\.toml: build/);
+    const prefixed = gateErrors("features", ["gate:build"], ["build"]);
+    assert.equal(prefixed.length, 1);
+    assert.match(prefixed[0], /use "build"/);
+  });
+
   it("rejects build gates on ideas and references", () => {
-    assert.equal(gateErrors("ideas", ["gate:build"]).length, 1);
-    assert.match(gateErrors("ideas", ["gate:build"])[0], /not a curation gate/);
-    assert.equal(gateErrors("references", ["gate:build"]).length, 1);
-    assert.match(gateErrors("references", ["gate:build"])[0], /not a reference gate/);
+    assert.equal(gateErrors("ideas", ["build"]).length, 1);
+    assert.match(gateErrors("ideas", ["build"])[0], /not a curation gate/);
+    assert.equal(gateErrors("references", ["build"]).length, 1);
+    assert.match(gateErrors("references", ["build"])[0], /not a reference gate/);
   });
 
   it("trims gate names without renaming them", () => {
-    assert.deepEqual(normalizeAcceptance([" gate:build ", "", "gate:test"]), ["gate:build", "gate:test"]);
+    assert.deepEqual(normalizeAcceptance([" build ", "", "test"]), ["build", "test"]);
   });
 });
 
@@ -130,7 +147,7 @@ describe("writeIssue", () => {
             kind: "ideas",
             slug: "idea-with-build",
             prompt: "x".repeat(240),
-            acceptance: ["gate:build"],
+            acceptance: ["build"],
           }),
         /not a curation gate/,
       );
@@ -161,9 +178,9 @@ describe("writeIssue", () => {
         slug: "good-gate",
         prompt: "x".repeat(240),
         files: ["src/a.ts"],
-        acceptance: ["gate:build"],
+        acceptance: ["build"],
       });
-      assert.deepEqual(issue.acceptance, ["gate:build"]);
+      assert.deepEqual(issue.acceptance, ["build"]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -199,7 +216,7 @@ describe("resolveGates", () => {
     ]);
   });
 
-  it("normalizes build scripts for a feature", () => {
+  it("prefixes a bare gate name for a feature", () => {
     const packet = issueToTaskPacket({
       slug: "feature",
       kind: "features",
@@ -208,10 +225,24 @@ describe("resolveGates", () => {
       tags: [],
       keywords: [],
       references: [],
-      verify: ["gate:build"],
-      acceptance: ["gate:build"],
+      verify: ["build"],
+      acceptance: ["build"],
       verification: "direct",
     });
+    assert.deepEqual(resolveGates(packet), [
+      { command: "gate:build", args: {}, required: true },
+    ]);
+  });
+
+  it("dispatches an already-prefixed legacy entry as written", () => {
+    const packet = {
+      id: "feature",
+      kind: "features",
+      goal: "x",
+      context: [],
+      constraints: [],
+      acceptance: [{ command: "gate:build" }],
+    };
     assert.deepEqual(resolveGates(packet), [
       { command: "gate:build", args: {}, required: true },
     ]);
@@ -228,7 +259,7 @@ describe("issue-curation:verify quality", () => {
         slug: "thin-feature",
         prompt: "x".repeat(240),
         files: ["src/a.ts"],
-        acceptance: ["gate:build"],
+        acceptance: ["build"],
       });
       writeFileSync(join(runDir, "issues-changed.json"), JSON.stringify([issue.rel]), "utf8");
       const ctx = { root, repoRoot: root, runDir };
@@ -250,7 +281,7 @@ describe("updateIssueContents", () => {
   it("refuses to move a curation gate onto an existing feature", () => {
     const { root, l } = repo();
     try {
-      writeIssue(l, { kind: "features", slug: "existing", prompt: "x".repeat(240), files: ["src/a.ts"], acceptance: ["gate:build"] });
+      writeIssue(l, { kind: "features", slug: "existing", prompt: "x".repeat(240), files: ["src/a.ts"], acceptance: ["build"] });
       assert.throws(
         () => updateIssueContents(l, "existing", { prompt: "y".repeat(240), acceptance: ["issue-curation:verify"] }),
         /proves a curation run, not a build/,

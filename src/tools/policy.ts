@@ -76,7 +76,7 @@ export const TOOL_GUIDE = [
   "  References: `reference:find` / `reference:read` — existing references only, read-only",
   "  Conflicts: `vcs:conflicts` lists unresolved files; `vcs:resolve` with `args: {path, strategy}`; `vcs:merge-abort`",
   "  History: `core:status` for the tree, `core:diff` with `args: {path}` for one file's patch (the prompt carries stat only), `core:history` / `core:show` for commits, `core:delete {path: [...]}` to delete one or many files at once (pass a JSON array of paths); directories need `recursive: true`.",
-  '  Repo scripts: `command {action: "run", name: "script:<name>", args: {argv: [...]}}`. Read a trusted script before running it: `inspect {query: "script:<name>"}` returns its source (or inline command text) even when the file lives outside the repo or a mount.',
+  '  Repo scripts: `command {action: "run", name: "script:<name>", args: {argv: [...]}}`. Read a trusted script before running it: `inspect {query: "script:<name>"}` returns its source (or inline command text) even when the file lives outside the repo or a mount. Untrusted at HEAD: request it once with `core:script-request {name, why}` and wait (never for routine shell). Missing entirely: write it in the change; it runs next run, not this one.',
   'Skills: `skill {action: "show", name: "..."}` pulls an on-demand body; `skill {action: "list"}` lists them.',
   'Files: `glob {pattern}` (for example `{"pattern": "src/**/*.ts"}`) lists paths without reading bodies.',
   "</tool-policy>",

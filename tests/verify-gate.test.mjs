@@ -123,7 +123,7 @@ describe("gate self-run refusal", () => {
             slug: "not-allowed",
             prompt: "x".repeat(240),
             files: "src/a.ts",
-            acceptance: "script:build",
+            acceptance: "build",
           },
         },
         signal,
@@ -283,6 +283,7 @@ describe("gate self-run refusal", () => {
     try {
       mkdirSync(join(mountRoot, ".git"), { recursive: true });
       mkdirSync(join(mountRoot, ".machine_code", "issues", "features", "todo"), { recursive: true });
+      writeFileSync(join(mountRoot, ".machine_code", "gates.toml"), '[gates]\nbuild = "true"\n', "utf8");
       mkdirSync(join(repoRoot, ".machine_code"), { recursive: true });
       writeFileSync(
         join(repoRoot, ".machine_code", "mounts.toml"),
@@ -297,7 +298,7 @@ describe("gate self-run refusal", () => {
           "The pipeline lives in the mounted repo; run it from there and verify the clips land in the shared mirror.",
         files: "tools/generate.py",
         keywords: "chatterbox, claire voice",
-        acceptance: "script:build",
+        acceptance: "build",
       };
       const signal = new AbortController().signal;
       const tool = commandTool(engineerCtx(repoRoot, worktree));

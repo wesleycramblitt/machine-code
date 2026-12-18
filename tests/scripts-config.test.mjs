@@ -26,6 +26,7 @@ describe("allowed_scripts.toml", () => {
       [
         "[[script]]",
         'path = "scripts/sync.sh"',
+        'usage = "<branch> [--force]"',
         "",
         "[[script]]",
         'name = "quick-build"',
@@ -37,7 +38,7 @@ describe("allowed_scripts.toml", () => {
       const { entries, warnings } = readScriptsConfig(root);
       assert.deepEqual(warnings, []);
       assert.deepEqual(entries, [
-        { name: "sync", path: "scripts/sync.sh" },
+        { name: "sync", path: "scripts/sync.sh", usage: "<branch> [--force]" },
         { name: "quick-build", command: "make -j4" },
       ]);
       assert.deepEqual([...trustedScriptNames(root)].sort(), ["quick-build", "sync"]);

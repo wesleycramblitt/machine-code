@@ -50,6 +50,8 @@ export interface NewIssueSettings {
   keywords: string;
   /** Comma-separated post-merge scripts (`script:<name> [args]`). */
   post: string;
+  /** Comma-separated script names allowed for this issue's runs only. */
+  allow: string;
   verification: "direct" | "verified";
   review: "none" | "human";
   /** Prompt text (issue body). */
@@ -372,11 +374,12 @@ export function createTuiState(repoRoot: string): TuiState {
     newIssue: {
       kind: "features",
       priority: "medium",
-      acceptance: "gate:build",
+      acceptance: "build",
       tags: "",
       depends: "",
       files: "",
       keywords: "",
+      allow: "",
       post: "",
       verification: "direct",
       review: "none",

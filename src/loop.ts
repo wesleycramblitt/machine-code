@@ -1274,6 +1274,9 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
       capabilities: input.agentCapabilities ?? [],
       allowedPaths: input.agent.allowedPaths,
       ...(input.scriptAllow ? { scriptAllow: input.scriptAllow } : {}),
+      recorder,
+      suspend: checkpoint,
+      canAsk: input.agent.tools.includes("ask"),
     };
     const rawTools = coreTools(toolCtx, input.agent.tools);
     // Files the run is about ride in as native inspect pairs from turn 0: the

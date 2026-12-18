@@ -38,13 +38,15 @@
  * starts the script detached and returns a process id to poll with the
  * `process:*` commands (`src/commands/processes.ts`).
  */
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { basename, extname, isAbsolute, join, relative } from "node:path";
 import type { CommandSpec } from "./registry.js";
 import { readScriptsConfig, resolveScriptPath } from "../scripts-config.js";
 import { runProc } from "../proc.js";
 import { existsSync as exists } from "node:fs";
+import { waitForAnswer } from "../state/question.js";
+import { scheduleCommit } from "../meta-repo.js";
 
 const SCRIPT_EXTENSIONS = new Set([
   ".sh", ".bash", ".zsh", ".ksh", ".fish", ".csh", ".tcsh",
@@ -64,6 +66,8 @@ interface Candidate {
   ext: string;
   /** Inline shell text (allowed_scripts.toml `command` entries). */
   command?: string;
+  /** Declared argv shape from allowed_scripts.toml, shown by describe. */
+  usage?: string;
   /** Listed in allowed_scripts.toml: Trust without asking. */
   trusted: boolean;
 }
@@ -242,17 +246,29 @@ function spec(candidate: Candidate): CommandSpec {
       candidate.command
         ? ["-c", candidate.command, "script", ...scriptArgv(args)]
         : [...invocation(candidate).argv, ...scriptArgv(args)],
-    schema: SCRIPT_ARG_SCHEMA,
+    schema: {
+      ...SCRIPT_ARG_SCHEMA,
+      // The repo declares the argv shape it accepts; describe surfaces it so
+      // a call does not need a source read first.
+      argv: candidate.usage
+        ? { ...SCRIPT_ARG_SCHEMA.argv, description: `${SCRIPT_ARG_SCHEMA.argv.description} Declared usage: ${candidate.usage}.` }
+        : SCRIPT_ARG_SCHEMA.argv,
+    },
     readonly: false,
     timeoutMs: 0,
     backgroundable: true,
     handler: async (args, ctx) => {
-      const trusted = candidate.trusted || (ctx.scriptAllow ?? []).includes(candidate.name);
+      const trusted =
+        candidate.trusted ||
+        (ctx.scriptAllow ?? []).includes(candidate.name) ||
+        runScriptGrants(ctx.runDir).has(candidate.name);
       if (!trusted) {
         return {
           text:
             `script:${candidate.name} is blocked. Scripts are untrusted until listed in ` +
-            `.machine_code/allowed_scripts.toml (or allowed for a single run from the composer).`,
+            `.machine_code/allowed_scripts.toml (or allowed for a single run from the composer or an issue's allow: list). ` +
+            `If this reusable command is necessary for the work, request it with ` +
+            `command {action:"run", name:"core:script-request", args:{name:"${candidate.name}", why:"…"}}; never use that for routine shell steps.`,
           isError: true,
         };
       }
@@ -322,23 +338,17 @@ function ambiguousSpec(name: string, candidates: Candidate[]): CommandSpec {
   };
 }
 
-/** Discover repo-root scripts, then entries granted Trust by
- * `allowed_scripts.toml` (which may point anywhere on disk or define an
- * inline command). `root` must be the
- * repository HEAD root, never a run worktree: trust and blob identity are
- * always judged against the committed tree. */
-export function scriptCommands(root: string): Map<string, CommandSpec> {
-  const byName = new Map<string, Candidate[]>();
-  const add = (candidate: Candidate): void => {
-    const list = byName.get(candidate.name) ?? [];
-    list.push(candidate);
-    byName.set(candidate.name, list);
-  };
-  for (const candidate of discoverDir(root, "scripts")) add(candidate);
+/** Every script in the run's surface: repo-root `scripts/` files, then
+ * entries granted Trust by `allowed_scripts.toml` (which may point anywhere
+ * on disk or define an inline command). `root` must be the repository HEAD
+ * root, never a run worktree: trust and blob identity are always judged
+ * against the committed tree. */
+function allCandidates(root: string): Candidate[] {
+  const out = discoverDir(root, "scripts");
   for (const entry of readScriptsConfig(root).entries) {
     const external = entry.path ? resolveScriptPath(root, entry.path) : "";
     if (entry.command) {
-      add({
+      out.push({
         abs: "",
         rel: "",
         name: entry.name,
@@ -346,6 +356,7 @@ export function scriptCommands(root: string): Map<string, CommandSpec> {
         executable: false,
         ext: "",
         command: entry.command,
+        ...(entry.usage ? { usage: entry.usage } : {}),
         trusted: true,
       });
       continue;
@@ -355,26 +366,198 @@ export function scriptCommands(root: string): Map<string, CommandSpec> {
     if (inside) {
       // A trusted path that discovery already found: mark that candidate
       // trusted instead of adding a duplicate (which would read ambiguous).
-      const existing = byName.get(entry.name)?.find((c) => c.rel === rel);
+      const existing = out.find((c) => c.name === entry.name && c.rel === rel);
       if (existing) {
         existing.trusted = true;
+        if (entry.usage) existing.usage = entry.usage;
         continue;
       }
     }
-    add({
+    out.push({
       abs: external,
       rel: inside ? rel : "",
       name: entry.name,
       description: firstComment(external) || `${entry.name} script`,
       executable: existsSync(external) ? (statSync(external).mode & 0o111) !== 0 : false,
       ext: extname(external).toLowerCase(),
+      ...(entry.usage ? { usage: entry.usage } : {}),
       trusted: true,
     });
   }
+  return out;
+}
+
+/** Run-scoped script grants: approvals from script requests, stored in the
+ * run dir so they survive a resume. One JSON entry per line. */
+const RUN_GRANT_FILE = "script-allow.jsonl";
+
+export function runScriptGrants(runDir: string | undefined): Set<string> {
+  const names = new Set<string>();
+  if (!runDir) return names;
+  let text = "";
+  try {
+    text = readFileSync(join(runDir, RUN_GRANT_FILE), "utf8");
+  } catch {
+    return names;
+  }
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const entry = JSON.parse(line) as { name?: unknown };
+      if (typeof entry.name === "string" && entry.name) names.add(entry.name);
+    } catch {
+      // torn line: ignore
+    }
+  }
+  return names;
+}
+
+function grantRunScript(runDir: string, name: string, source: "allow-once" | "trust"): void {
+  appendFileSync(
+    join(runDir, RUN_GRANT_FILE),
+    JSON.stringify({ name, source, at: new Date().toISOString() }) + "\n",
+    "utf8",
+  );
+}
+
+/** Discover repo-root scripts, then entries granted Trust by
+ * `allowed_scripts.toml`. `root` must be the repository HEAD root, never a
+ * run worktree (see allCandidates). */
+export function scriptCommands(root: string): Map<string, CommandSpec> {
+  const byName = new Map<string, Candidate[]>();
+  const add = (candidate: Candidate): void => {
+    const list = byName.get(candidate.name) ?? [];
+    list.push(candidate);
+    byName.set(candidate.name, list);
+  };
+  for (const candidate of allCandidates(root)) add(candidate);
   const out = new Map<string, CommandSpec>();
   for (const [name, candidates] of [...byName.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     if (candidates.length === 1) out.set(`script:${name}`, spec(candidates[0]!));
     else out.set(`script:${name}`, ambiguousSpec(name, candidates));
   }
   return out;
+}
+
+/**
+ * Ask the human to allow one untrusted script for this run (or to trust it in
+ * allowed_scripts.toml). A request is never a grant by itself: the answer is
+ * required, and it is written into the run dir so a resume keeps it. This is
+ * deliberately the narrow path for a missing reusable command, not a way to
+ * run routine shell work.
+ */
+export function requestSpec(root: string): CommandSpec {
+  return {
+    name: "core:script-request",
+    description:
+      "Request one script for this run (allow once) or permanent Trust. Only for a reusable command the work needs and allowed_scripts.toml is missing; never for routine shell steps.",
+    binary: "fs",
+    args: () => [],
+    schema: {
+      name: { type: "string", required: true, description: "Script name from the command index (the part after script:)." },
+      why: { type: "string", description: "One sentence: why this script is necessary for the issue." },
+    },
+    readonly: false,
+    timeoutMs: 0,
+    handler: async (args, ctx) => {
+      const name = typeof args.name === "string" ? args.name.trim() : "";
+      const why = typeof args.why === "string" ? args.why.trim() : "";
+      if (!/^[a-z0-9][a-z0-9._-]*$/i.test(name)) {
+        return { text: "script-request requires name: a script name from the command index", isError: true };
+      }
+      const matches = allCandidates(root).filter((candidate) => candidate.name === name);
+      if (matches.length === 0) {
+        // A script written in this run's tree cannot run this run: the HEAD
+        // version executes. Say so plainly instead of a bare "unknown".
+        const inRunTree = discoverDir(ctx.root, "scripts").filter((candidate) => candidate.name === name);
+        if (inRunTree.length > 0) {
+          return {
+            text:
+              `script ${name} exists only in this run tree (${inRunTree.map((c) => c.rel).join(", ")}), not at HEAD. ` +
+              `The HEAD version executes: commit it with your change and it runs next run. ` +
+              `For this run, do the steps another way or report blocked.`,
+            isError: true,
+          };
+        }
+        return {
+          text:
+            `unknown script ${name}: nothing under scripts/ or allowed_scripts.toml at HEAD has that name. ` +
+            `Create scripts/${name}.sh as part of the change (it runs next run after merge), or use an existing command.`,
+          isError: true,
+        };
+      }
+      if (matches.length > 1) {
+        return {
+          text: `ambiguous script ${name}: ${matches.map((c) => c.rel || c.abs).join(", ")}. Keep one executable per command name.`,
+          isError: true,
+        };
+      }
+      const candidate = matches[0]!;
+      if (candidate.trusted || (ctx.scriptAllow ?? []).includes(name) || runScriptGrants(ctx.runDir).has(name)) {
+        return {
+          text: `script:${name} is already allowed; run it with command {action:"run", name:"script:${name}", args:{argv:[...]}}`,
+          isError: false,
+        };
+      }
+      if (!ctx.recorder || !ctx.runDir) {
+        return {
+          text: "script requests need a run context; record the need in your summary instead",
+          isError: true,
+        };
+      }
+      if (ctx.canAsk === false) {
+        return {
+          text: "this run has no human channel to approve scripts; record the need in your summary instead",
+          isError: true,
+        };
+      }
+      const options = ["Allow once for this run", "Trust in allowed_scripts.toml", "Deny"];
+      const questionId = crypto.randomUUID();
+      ctx.recorder.event("script_requested", { name, ...(why ? { why } : {}), options });
+      ctx.recorder.setStatus("awaiting_input", "script_request");
+      ctx.recorder.event("question", {
+        questionId,
+        text: `Allow script ${name}${why ? ` (${why})` : ""}?`,
+        options,
+      });
+      let answerText = "";
+      try {
+        ctx.suspend?.();
+        const answer = await waitForAnswer(ctx.runDir, questionId, ctx.signal);
+        answerText = answer.text;
+        ctx.recorder.event("answer", { questionId, text: answer.text, source: answer.source });
+        ctx.recorder.setStatus("running", "script_request_answered");
+      } catch (error) {
+        ctx.recorder.setStatus("running", "script_request_aborted");
+        return { text: `script request ended: ${(error as Error).message}`, isError: true };
+      }
+      const choice = answerText.trim().toLowerCase();
+      const trust = choice.startsWith("trust");
+      const allowOnce = trust || choice.startsWith("allow") || choice === "yes" || choice === "y";
+      if (!allowOnce) {
+        ctx.recorder.event("script_request_denied", { name });
+        return { text: `the human denied script:${name}; do not retry it`, isError: true };
+      }
+      grantRunScript(ctx.runDir, name, trust ? "trust" : "allow-once");
+      if (trust && candidate.rel) {
+        // Persist Trust for future runs in the nested repo's config and commit
+        // it. The run grant above already covers this run.
+        const file = join(root, ".machine_code", "allowed_scripts.toml");
+        const text = existsSync(file) ? readFileSync(file, "utf8") : "";
+        const already = readScriptsConfig(root).entries.some((entry) => entry.name === name);
+        if (!already) {
+          const stanza = `${text.length > 0 && !text.endsWith("\n") ? "\n" : ""}[[script]]\npath = "${candidate.rel}"\n`;
+          writeFileSync(file, text + stanza, "utf8");
+          scheduleCommit(root, ["allowed_scripts.toml"], `Trust script ${name}`);
+        }
+      }
+      ctx.recorder.event("script_allowed", { name, source: trust ? "trust" : "allow-once" });
+      return {
+        text: trust
+          ? `script:${name} is trusted in allowed_scripts.toml and allowed for this run; run it now`
+          : `script:${name} is allowed for this run only; run it now with command {action:"run", name:"script:${name}", args:{argv:[...]}}`,
+        isError: false,
+      };
+    },
+  };
 }
