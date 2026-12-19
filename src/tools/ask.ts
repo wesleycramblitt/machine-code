@@ -31,6 +31,10 @@ export interface AskContext {
   lastMessageText?: () => string | null;
   /** Resolved planning policy (plan | ambiguous | autonomous). */
   policy?: string;
+  /** True once this run's plan has been approved by the human. */
+  planApproved?: () => boolean;
+  /** Unlock mutating tools after the human approves the presented plan. */
+  approvePlan?: (plan: string) => void;
 }
 
 /** Plan text is context for the human, not a transcript: cap it so one ask
@@ -69,6 +73,8 @@ interface ResolvedQuestion {
   header?: string;
   options?: string[];
   why?: string;
+  /** Harness-added final question that unlocks mutating tools when approved. */
+  approval?: boolean;
 }
 
 function ok(text: string): AgentToolResult<undefined> {
@@ -121,9 +127,6 @@ export function askTool(ctx: AskContext): AgentTool<typeof AskParams> {
     parameters: AskParams,
     async execute(_toolCallId, params, signal) {
       const questions = resolveQuestions(params);
-      if (questions.length === 0) {
-        return fail("ask needs at least one question (question, or a non-empty questions list)");
-      }
       const suppliedPlan = typeof params.plan === "string" ? params.plan.trim() : "";
       const planFor = (): string => {
         if (suppliedPlan) return suppliedPlan;
@@ -137,9 +140,26 @@ export function askTool(ctx: AskContext): AgentTool<typeof AskParams> {
         return parts.join("\n\n");
       };
       const plan = planFor().slice(0, PLAN_MAX_CHARS);
+      // In plan mode the human must accept the plan before any mutation. The
+      // harness owns the approval question so the gate cannot be skipped or
+      // reworded by the model; once approved, later asks skip it.
+      const approval: ResolvedQuestion | null =
+        planMode && plan.length > 0 && !ctx.planApproved?.()
+          ? {
+              text: "Approve this plan?",
+              header: "Approve",
+              options: ["Approve", "Revise"],
+              why: "Mutating tools stay blocked until the plan is approved.",
+              approval: true,
+            }
+          : null;
+      const allQuestions = approval ? [...questions, approval] : questions;
+      if (allQuestions.length === 0) {
+        return fail("ask needs at least one question (question, or a non-empty questions list)");
+      }
       const askId = crypto.randomUUID();
-      const batched = questions.length > 1;
-      const pending = questions.map((q, index) => ({
+      const batched = allQuestions.length > 1;
+      const pending = allQuestions.map((q, index) => ({
         ...q,
         questionId: crypto.randomUUID(),
         index,
@@ -156,6 +176,7 @@ export function askTool(ctx: AskContext): AgentTool<typeof AskParams> {
           text: q.text,
           ...(q.options ? { options: q.options } : {}),
           ...(q.why ? { why: q.why } : {}),
+          ...(q.approval ? { approval: true } : {}),
           ...(plan ? { plan } : {}),
         });
       }
@@ -172,7 +193,21 @@ export function askTool(ctx: AskContext): AgentTool<typeof AskParams> {
           });
         }
         ctx.recorder.setStatus("running", "answer_received");
-        if (!batched) return ok(answers[0]!.text);
+        // Only an explicit affirmative answer to the harness-owned question
+        // unlocks mutations; "Revise" or free text leaves the gate closed.
+        const approvalIndex = pending.findIndex((q) => q.approval === true);
+        const approved =
+          approvalIndex >= 0 && /^approve\b/i.test(answers[approvalIndex]!.text.trim());
+        if (approved) ctx.approvePlan?.(plan);
+        const gateNote =
+          approvalIndex >= 0
+            ? approved
+              ? "Plan approved: mutating tools are unlocked; implement the plan."
+              : "Plan not approved: mutating tools stay blocked. Revise the plan and ask again."
+            : planMode && !ctx.planApproved?.()
+              ? "No plan was attached, so no approval was recorded; mutating tools stay blocked until a plan is approved."
+              : "";
+        if (!batched) return ok([answers[0]!.text, gateNote].filter(Boolean).join("\n\n"));
         // Numbered Q/A pairs: the model sees which answer belongs to which
         // question, and the improvement/architect roles can quote them later.
         const lines: string[] = [];
@@ -180,6 +215,7 @@ export function askTool(ctx: AskContext): AgentTool<typeof AskParams> {
           lines.push(`Q${index + 1}: ${flatten(pending[index]!.text)}`);
           lines.push(`A${index + 1}: ${answer.text.trim() || "(no answer)"}`);
         }
+        if (gateNote) lines.push("", gateNote);
         return ok(lines.join("\n"));
       } catch (error) {
         return fail(`awaiting input ended: ${(error as Error).message}`);

@@ -1230,10 +1230,38 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
         // checkpoint failure must not break the run
       }
     };
+    // Plan mode is a hard gate, not a prompt hint: no mutating tool runs
+    // until the human approves the plan through ask. The marker file makes
+    // the approval survive a resume.
+    // Without the ask tool there is no way to approve, so no gate either:
+    // the no-ask policy line tells the model to stop and report instead.
+    const planMode = input.agentConfig?.ambiguity === "plan" && input.agent.tools.includes("ask");
+    const planApprovalFile = join(recorder.dir, "plan-approved");
+    let planApproved = !planMode || existsSync(planApprovalFile);
+    const planGate = planMode
+      ? (): string | null =>
+          planApproved
+            ? null
+            : "PLAN MODE: no plan is approved yet. Present the plan with ask (plan plus your questions; the harness adds the approval question), then wait for the human to approve it before editing, writing, or running a mutating command."
+      : undefined;
     const askContext = {
       runDir: recorder.dir,
       recorder,
       suspend: checkpoint,
+      ...(planGate
+        ? {
+            planApproved: () => planApproved,
+            approvePlan: (plan: string) => {
+              planApproved = true;
+              try {
+                writeFileSync(planApprovalFile, plan, "utf8");
+              } catch {
+                // The in-memory unlock still holds for this process.
+              }
+              recorder.event("plan_approved", { chars: plan.length });
+            },
+          }
+        : {}),
       // The plan is context the human needs while answering; the model can
       // override it with an explicit `plan`, but the checklist is the default.
       currentPlan: (): string | null => {
@@ -1289,6 +1317,7 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
       commands: input.commands,
       tools: input.agent.tools,
       ask: askContext,
+      ...(planGate ? { planGate } : {}),
       skills: skillContext,
       state: memory,
       repoRoot: input.root,

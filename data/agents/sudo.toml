@@ -11,7 +11,7 @@ modes = ["guarded", "unrestricted"]
 default_mode = "guarded"
 blurb = "unbounded agent with full shell and filesystem access"
 approval = "human"
-ambiguity = "plan"
+ambiguity = "ambiguous"
 capabilities = ["code:read", "context:inherit", "code:write", "run:read", "sudo:exec"]
 allowed_paths = []
 

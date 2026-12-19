@@ -4,7 +4,7 @@
  * Split from `src/cli.ts`; behavior unchanged. See `src/cli/common.ts` for
  * shared setup (flags, runtime, formatting, run lookup).
  */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1680,6 +1680,30 @@ export async function cmdResume(id: string | undefined, argv: string[]): Promise
   // Transcript + tail repair.
   const transcript = loadTranscript(runDir);
   const inbox = readInbox(runDir);
+  // A plan approval may have landed while the run was down. The ask tool
+  // writes the marker while alive; on resume, honor an inbox approval so the
+  // plan gate opens before the repaired transcript continues.
+  {
+    const approvalEvents = found.run.events.filter(
+      (event) => event.type === "question" && (event as { approval?: unknown }).approval === true,
+    ) as Array<{ questionId?: string; plan?: string }>;
+    const approved = approvalEvents.find((event) =>
+      inbox.some(
+        (entry) =>
+          entry.kind === "answer" &&
+          entry.questionId === event.questionId &&
+          /^approve\b/i.test(entry.text.trim()),
+      ),
+    );
+    if (approved) {
+      try {
+        writeFileSync(join(runDir, "plan-approved"), approved.plan ?? "", "utf8");
+        recorder.event("plan_approved", { resumed: true });
+      } catch {
+        // Best effort: the transcript still carries the approval text.
+      }
+    }
+  }
   let startMode: "prompt" | "continue" = "prompt";
   let initialMessages: import("@earendil-works/pi-agent-core").AgentMessage[] | undefined;
   let resumeAgent: AgentName = normalizeAgentName(s.agent ?? "architect");

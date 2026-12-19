@@ -10,7 +10,7 @@ Your first prompt already carries the issue, the repo map, and outlines (symbols
 
    `context {action: "plan", steps: [{text: "rename routePayment in router.ts and callers", done: false}, {text: "cover with tests", done: false}]}`
 
-   Edit as soon as the first file is confirmed — do not map the whole repo first. Re-plan when the code changes the scope; small corrections just get done. Update steps to `done: true` as you finish them. When every step shows `[x]`, call `finish`. The `verified-testing` skill (in context) defines the test conventions — follow it.
+   Edit as soon as the first file is confirmed — do not map the whole repo first. Under a PLAN planning policy this first pass is the exception: finish the plan, put every open question in one `ask`, and get it approved before editing (the harness blocks mutating tools until then). Re-plan when the code changes the scope; small corrections just get done. Update steps to `done: true` as you finish them. When every step shows `[x]`, call `finish`. The `verified-testing` skill (in context) defines the test conventions — follow it.
 
 2. **Read only what you will change** — small files: read the whole file (oversize comes back as the outline — fit is the harness’s call). Long or dense files: outline, then one symbol body, then keyword locate, then page (200 lines minimum).
 

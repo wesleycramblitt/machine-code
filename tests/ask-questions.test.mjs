@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { askTool } from "../dist/tools/ask.js";
+import { writeTool } from "../dist/tools/index.js";
 import { appendInbox, pendingQuestions, readInbox } from "../dist/state/question.js";
 import { AMBIGUITY_MODES, askEnabled, normalizeAmbiguity } from "../dist/agents/config.js";
 import { handleAnswerKeys } from "../dist/tui/screens/answer-keys.js";
@@ -39,7 +40,15 @@ describe("ask tool batching", () => {
     const runDir = mkdtempSync(join(tmpdir(), "mc-ask-"));
     try {
       const recorder = fakeRecorder();
-      const tool = askTool({ runDir, recorder, suspend() {}, policy: "plan" });
+      const approved = [];
+      const tool = askTool({
+        runDir,
+        recorder,
+        suspend() {},
+        policy: "plan",
+        approvePlan: (plan) => approved.push(plan),
+        planApproved: () => approved.length > 0,
+      });
       const pending = tool.execute(
         "call-1",
         {
@@ -51,16 +60,19 @@ describe("ask tool batching", () => {
         },
         undefined,
       );
-      const questions = await waitForQuestions(recorder, 2);
+      const questions = await waitForQuestions(recorder, 3);
       assert.equal(questions[0].askId, questions[1].askId);
-      assert.equal(questions[0].total, 2);
+      assert.equal(questions[0].total, 3);
       assert.equal(questions[0].plan, "1. Pin inspected change files\n2. Retain issue:list");
-      assert.deepEqual(questions.map((q) => q.index), [0, 1]);
+      assert.deepEqual(questions.map((q) => q.index), [0, 1, 2]);
+      // The harness owns the last question: the approval that unlocks mutations.
+      assert.equal(questions[2].approval, true);
+      assert.deepEqual(questions[2].options, ["Approve", "Revise"]);
       for (const [index, question] of questions.entries()) {
         appendInbox(runDir, {
           questionId: question.questionId,
           kind: "answer",
-          text: index === 0 ? "Yes" : "Keep it",
+          text: index === 0 ? "Yes" : index === 1 ? "Keep it" : "Approve",
           source: "test",
         });
       }
@@ -70,7 +82,40 @@ describe("ask tool batching", () => {
       assert.match(text, /A1: Yes/);
       assert.match(text, /Q2: Retain issue:list\?/);
       assert.match(text, /A2: Keep it/);
-      assert.equal(recorder.events.filter((event) => event.type === "answer").length, 2);
+      assert.match(text, /Plan approved/);
+      assert.deepEqual(approved, ["1. Pin inspected change files\n2. Retain issue:list"]);
+      assert.equal(recorder.events.filter((event) => event.type === "answer").length, 3);
+    } finally {
+      rmSync(runDir, { recursive: true, force: true });
+    }
+  });
+
+  it("does not unlock mutations when the plan is revised", async () => {
+    const runDir = mkdtempSync(join(tmpdir(), "mc-ask-"));
+    try {
+      const recorder = fakeRecorder();
+      const approved = [];
+      const tool = askTool({
+        runDir,
+        recorder,
+        suspend() {},
+        policy: "plan",
+        approvePlan: (plan) => approved.push(plan),
+        planApproved: () => false,
+      });
+      const pending = tool.execute("call-revise", { plan: "Do the thing", question: "Proceed?" }, undefined);
+      const questions = await waitForQuestions(recorder, 2);
+      for (const [index, question] of questions.entries()) {
+        appendInbox(runDir, {
+          questionId: question.questionId,
+          kind: "answer",
+          text: index === 0 ? "yes" : "Revise: split step 2",
+          source: "test",
+        });
+      }
+      const result = await pending;
+      assert.equal(approved.length, 0);
+      assert.match(result.content[0].text, /Plan not approved/);
     } finally {
       rmSync(runDir, { recursive: true, force: true });
     }
@@ -183,6 +228,27 @@ describe("answer screen validation", () => {
     assert.equal(s.answerText, "h");
     handleAnswerKeys(s, ctx, "\x1b");
     assert.equal(s.answerInsert, false);
+  });
+});
+
+describe("plan gate", () => {
+  it("blocks a mutating tool until the plan is approved", async () => {
+    const root = mkdtempSync(join(tmpdir(), "mc-gate-"));
+    try {
+      const commands = new Map();
+      const blocked = writeTool({ root, commands, planGate: () => "PLAN MODE: approve first" });
+      const refused = await blocked.execute("w1", { path: "a.txt", content: "x" }, undefined);
+      assert.equal(refused.isError, true);
+      assert.match(refused.content[0].text, /approve first/);
+      assert.equal(existsSync(join(root, "a.txt")), false);
+
+      const open = writeTool({ root, commands, planGate: () => null });
+      const written = await open.execute("w2", { path: "a.txt", content: "x" }, undefined);
+      assert.equal(written.isError, undefined);
+      assert.equal(existsSync(join(root, "a.txt")), true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

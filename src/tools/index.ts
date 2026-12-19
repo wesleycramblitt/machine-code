@@ -84,6 +84,8 @@ export interface ToolContext {
   suspend?: () => void;
   /** False when this run has no human channel (autonomous: no ask tool). */
   canAsk?: boolean;
+  /** Plan-mode gate: returns a block message until the plan is approved. */
+  planGate?: () => string | null;
 }
 
 function ok(text: string): AgentToolResult<undefined> {
@@ -185,6 +187,8 @@ export function writeTool(ctx: ToolContext): AgentTool<typeof WriteParams> {
     prepareArguments: (args) => cleanWritePath(args) as Static<typeof WriteParams>,
     async execute(_id, params: Static<typeof WriteParams>) {
       try {
+        const planBlocked = ctx.planGate?.();
+        if (planBlocked) return fail(planBlocked);
         // If the agent config declares allowed paths, restrict writes to those.
         if (ctx.allowedPaths && ctx.allowedPaths.length > 0) {
           const p = params.path.replace(/\\/g, "/").replace(/^\.\//, "");
@@ -944,6 +948,8 @@ export function editTool(ctx: ToolContext): AgentTool<typeof EditParams> {
     prepareArguments: (args) => cleanEditArgs(args) as Static<typeof EditParams>,
     async execute(_id, params: Static<typeof EditParams>) {
       try {
+        const planBlocked = ctx.planGate?.();
+        if (planBlocked) return fail(planBlocked);
         // If the agent config declares allowed paths, restrict edits to those.
         if (ctx.allowedPaths && ctx.allowedPaths.length > 0) {
           const pathsToCheck: string[] = [];
@@ -2062,6 +2068,13 @@ export function commandTool(ctx: ToolContext): AgentTool<typeof CommandParams> {
           return roots.some((root) => target === root || target.startsWith(root.endsWith("/") ? root : `${root}/`));
         })();
         const issueCurate = ISSUE_WRITE_COMMANDS.includes(params.name);
+        // Plan mode gates every command that can change something, before the
+        // capability checks below: an unapproved plan means no mutation at
+        // all, whichever role or write path would have allowed it.
+        if (issueCurate || referenceWrite || mergeWrite || (spec && !spec.readonly)) {
+          const planBlocked = ctx.planGate?.();
+          if (planBlocked) return fail(planBlocked);
+        }
         // Issue commands are checked before the generic mutation gate: issue
         // curation is not worktree mutation, so issue:write is enough even
         // when code:write (allowMutations) is absent. Docs deletion is

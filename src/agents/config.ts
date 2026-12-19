@@ -90,20 +90,20 @@ function machineOverridesToConfig(o: AgentConfigOverrides | undefined): AgentCon
 
 const AMBIGUITY_PROMPTS: Record<AmbiguityMode, string> = {
   plan:
-    "Ambiguity policy PLAN: before implementing, write the complete plan and clarify every open decision in ONE ask (the plan plus all questions batched); end that ask with an explicit approval question. Implement only the approved plan; do not expand scope.",
+    "Planning policy PLAN: before implementing, write the complete plan and clarify every open decision in ONE ask (the plan plus all questions batched). The harness adds the approval question and keeps every mutating tool blocked until the plan is approved. Implement only the approved plan; do not expand scope.",
   ambiguous:
-    "Ambiguity policy AMBIGUOUS: plan the work, but ask only when a decision materially changes scope, files, or acceptance. Record every other decision as an assumption, then implement.",
+    "Planning policy AMBIGUOUS: plan the work, but ask only when a decision materially changes scope, files, or acceptance. Record every other decision as an assumption, then implement.",
   autonomous:
-    "Ambiguity policy AUTONOMOUS: infer intent. Do not ask. Choose the smallest defensible scope, record each assumption, and continue. Stop only when the task cannot proceed without an external fact.",
+    "Planning policy AUTONOMOUS: infer intent. Do not ask. Choose the smallest defensible scope, record each assumption, and continue. Stop only when the task cannot proceed without an external fact.",
 };
 
 const AMBIGUITY_PROMPTS_NO_ASK: Record<AmbiguityMode, string> = {
   plan:
-    "Ambiguity policy PLAN: write the complete plan. If a decision blocks the work, stop and report the plan plus the open questions. Do not expand scope.",
+    "Planning policy PLAN: write the complete plan. If a decision blocks the work, stop and report the plan plus the open questions. Do not expand scope.",
   ambiguous:
-    "Ambiguity policy AMBIGUOUS: plan the work. If a decision materially changes the work, stop and report it; otherwise record the assumption and implement.",
+    "Planning policy AMBIGUOUS: plan the work. If a decision materially changes the work, stop and report it; otherwise record the assumption and implement.",
   autonomous:
-    "Ambiguity policy AUTONOMOUS: infer intent. Do not ask. Choose the smallest defensible scope, record each assumption, and continue. Stop only when the task cannot proceed without an external fact.",
+    "Planning policy AUTONOMOUS: infer intent. Do not ask. Choose the smallest defensible scope, record each assumption, and continue. Stop only when the task cannot proceed without an external fact.",
 };
 
 export function ambiguityPrompt(mode: AmbiguityMode, askAvailable = true): string {

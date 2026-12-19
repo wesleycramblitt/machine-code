@@ -704,7 +704,8 @@ The ambiguity setting is the run's planning mode:
 
 - `plan` — clarify the complete plan before implementing. The model
   batches every open question into one `ask`, attaches the plan, and implements
-  only after the plan is approved.
+  only after the plan is approved. The harness adds the approval question and
+  keeps every mutating tool blocked until it is answered `Approve`.
 - `ambiguous` (default) — plan, but ask only where a decision materially
   changes scope, files, or acceptance. Other decisions become recorded
   assumptions.
