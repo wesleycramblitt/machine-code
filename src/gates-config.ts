@@ -7,6 +7,18 @@
  * exist as the conventional pair; any other key is a custom gate an issue may
  * list in `acceptance:`.
  *
+ * Two shapes are accepted, because models reliably write the second one:
+ *
+ *   [gates]               # canonical
+ *   build = "npm run build"
+ *
+ *   [build]               # agent-written: one table per gate
+ *   command = "npm run build"
+ *
+ * `[gates.build] command = "..."` also reads. The `[gates]` table wins when a
+ * key is declared in both shapes. A top-level table counts as a gate only when
+ * it carries a string `command`, so unrelated tables are ignored.
+ *
  * A missing file, missing key, or empty command means "no gate" — the runner
  * skips that gate with a warning instead of failing.
  */
@@ -29,13 +41,31 @@ export function readGatesConfig(repoRoot: string): GatesConfig {
   try {
     if (!existsSync(path)) return {};
     const doc = parse(readFileSync(path, "utf8")) as Record<string, unknown>;
-    const table = (doc.gates ?? {}) as Record<string, unknown>;
     const out: Record<string, string> = {};
-    for (const [key, value] of Object.entries(table)) {
-      if (!GATE_KEY_RE.test(key)) continue;
-      if (typeof value !== "string") continue;
+    const add = (key: string, value: unknown): void => {
+      if (!GATE_KEY_RE.test(key)) return;
+      if (typeof value !== "string") return;
       const command = value.trim();
       if (command.length > 0) out[key] = command;
+    };
+    // Canonical [gates] table: `build = "..."`, plus the `[gates.build]
+    // command = "..."` variant a model sometimes nests.
+    const table = (doc.gates ?? {}) as Record<string, unknown>;
+    for (const [key, value] of Object.entries(table)) {
+      if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+        add(key, (value as Record<string, unknown>).command);
+      } else {
+        add(key, value);
+      }
+    }
+    // Agent-written shape: one top-level table per gate, `[build] command =
+    // "..."`. Only a string `command` marks a table as a gate, so unrelated
+    // top-level tables are ignored; a key already declared under [gates] wins.
+    for (const [key, value] of Object.entries(doc)) {
+      if (key === "gates") continue;
+      if (value === null || typeof value !== "object" || Array.isArray(value)) continue;
+      if (out[key] !== undefined) continue;
+      add(key, (value as Record<string, unknown>).command);
     }
     return out;
   } catch {

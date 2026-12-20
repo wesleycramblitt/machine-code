@@ -442,6 +442,10 @@ test = "npm test"
 lint = "npm run lint"      # custom: acceptance: gate:build, gate:lint
 ```
 
+The agent-written shape is accepted too, since models reliably produce it:
+one top-level table per gate with a `command` key (`[build] command = "npm run build"`).
+`[gates]` wins when a key is declared in both shapes.
+
 An issue lists whichever gates prove its work. A gate with no configured command has no gate surface: it passes with a warning (`skipped, no lint command in gates.toml`) instead of failing.
 
 ### Scripts, gates, and verification modes
