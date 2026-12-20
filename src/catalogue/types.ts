@@ -37,7 +37,7 @@ export interface CatalogueRow {
   /** Raw upstream supported-parameter list when available. */
   supportedParameters?: string[];
   /** Priced at zero (free tier/credits); selectable only when
-   * selection.free_cloud_models_enabled is true (ollama rows are exempt). */
+   * selection.free_cloud_models_enabled is true (local engine rows are exempt). */
   free?: boolean;
   canonicalID: string | null;
   pricing: Pricing;

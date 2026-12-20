@@ -29,6 +29,11 @@ export interface OpenAiCompatibleOptions {
   keyless?: boolean;
   /** Ollama needs its native /api tags/show APIs for context and capabilities. */
   kind?: "openai-compatible" | "ollama";
+  /** Fallbacks for bare /models listings that report no context or max tokens.
+   * Local engines (vLLM, llama.cpp, SGLang ...) usually return only an id;
+   * without these the row is skipped as metadata-less in refresh/reconcile. */
+  defaultContext?: number;
+  defaultMaxTokens?: number;
 }
 
 function localAuth(name: string) {
@@ -178,8 +183,8 @@ export function openAiCompatibleProvider(options: OpenAiCompatibleOptions): Prov
               api: "openai-completions",
               type: "chat",
               reasoning: tags.includes("reasoning"),
-              contextWindow: num(meta.context_length),
-              maxTokens: num(meta.max_tokens),
+              contextWindow: num(meta.context_length) || options.defaultContext || 0,
+              maxTokens: num(meta.max_tokens) || options.defaultMaxTokens || 0,
               input: vision ? ["text", "image"] : ["text"],
               cost: {
                 input: num(pricing.input_tokens),

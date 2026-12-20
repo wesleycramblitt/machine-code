@@ -14,7 +14,7 @@ import { Type, type Static } from "typebox";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
-import { allowlistUnderMount, capText, isBinaryFile, numberLinesCapped, resolveWithin } from "./safety.js";
+import { allowlistUnderMount, capText, isBinaryFile, numberLinesCapped, resolveToolPath, resolveWithin } from "./safety.js";
 import { trustedScriptPaths, trustedScriptSource } from "../scripts-config.js";
 import { getExternalMounts, parseMountPath, type ExternalMount } from "../external/env.js";
 import { buildRepoMap, nestedDefinitionRange, rangeAround, symbolRange, type MapFile, type RepoMap } from "../map/deterministic.js";
@@ -123,9 +123,14 @@ function parseAnchor(query: string): { path: string; start?: number; end?: numbe
   return { path: match[1]!, start, end };
 }
 
-function isFileOnDisk(root: string, query: string): boolean {
+/** Sudo can read any absolute path; other roles stay inside the worktree. */
+function inspectResolve(ctx: ToolContext, path: string): string {
+  return resolveToolPath(ctx.root, path, ctx.capabilities);
+}
+
+function isFileOnDisk(root: string, query: string, unbounded = false): boolean {
   try {
-    return statSync(resolveWithin(root, query)).isFile();
+    return statSync(unbounded && isAbsolute(query) ? resolve(query) : resolveWithin(root, query)).isFile();
   } catch {
     return false;
   }
@@ -534,7 +539,7 @@ export function inspectTool(ctx: ToolContext): AgentTool<typeof InspectParams> {
         for (const q of queries) {
           const queryRel = q.trim();
           try {
-            const abs = resolveWithin(ctx.root, queryRel);
+            const abs = inspectResolve(ctx, queryRel);
             if (!existsSync(abs)) {
               results.push(`<inspect query="${q}" mode="error">\nfile not found: ${queryRel}\n</inspect>`);
               continue;
@@ -570,7 +575,7 @@ export function inspectTool(ctx: ToolContext): AgentTool<typeof InspectParams> {
       const scope = params.path?.trim() || undefined;
       if (scope) {
         try {
-          const abs = resolveWithin(ctx.root, scope);
+          const abs = inspectResolve(ctx, scope);
           void abs;
         } catch (error) {
           return fail(error instanceof Error ? error.message : String(error));
@@ -646,7 +651,10 @@ export function inspectTool(ctx: ToolContext): AgentTool<typeof InspectParams> {
         const anchor = parseAnchor(query);
         const anchorBase = anchor ? anchor.path : query;
         const queryRel = anchorBase;
-        const queryIsFile = !anchor && isFileOnDisk(ctx.root, queryRel);
+        // The sudo role is unbounded: an absolute path is a direct read, not
+        // an escape. Keep the mount/script allowlist logic for everyone else.
+        const unbounded = ctx.capabilities?.includes("sudo:exec") === true && isAbsolute(queryRel);
+        const queryIsFile = !anchor && isFileOnDisk(ctx.root, queryRel, unbounded);
         // External mounts are not in-repo files, so detect them separately:
         // an `external:<name>` marker or an absolute path that realpaths onto a
         // listed mount source is admitted here (deny-by-default, allowlist
@@ -673,7 +681,7 @@ export function inspectTool(ctx: ToolContext): AgentTool<typeof InspectParams> {
         // absolute path, an unknown external marker — is an escape and is
         // refused with the same clear error resolveWithin would have produced,
         // instead of leaking into search modes.
-        if ((isAbsolute(queryRel) || /^external:/.test(queryRel)) && !externalRead && !scriptRead && !queryIsFile) {
+        if (!unbounded && (isAbsolute(queryRel) || /^external:/.test(queryRel)) && !externalRead && !scriptRead && !queryIsFile) {
           return fail(`path escapes the worktree: ${queryRel}`);
         }
         if (scriptRead?.command !== undefined) {
@@ -700,7 +708,7 @@ export function inspectTool(ctx: ToolContext): AgentTool<typeof InspectParams> {
             abs = scriptRead.abs;
           } else {
             try {
-              abs = resolveWithin(ctx.root, rel);
+              abs = unbounded ? resolve(rel) : resolveWithin(ctx.root, rel);
             } catch (error) {
               return fail(error instanceof Error ? error.message : String(error));
             }

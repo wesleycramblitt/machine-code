@@ -210,8 +210,10 @@ export async function cmdIssue(argv: string[]): Promise<number> {
     if (!slug) fail(`usage: machine_code issue ${sub} <slug>`);
     const issue = findIssue(l, slug);
     if (!issue) fail(`no issue ${slug}`);
-    if (issue.kind === "ideas") fail("ideas are researched, not blocked");
-    const to = sub === "block" ? "blocked" : "todo";
+    // Ideas park in ideas/blocked/ after a failed architect run. The only way
+    // back to needs-research is a human unblock — refuse it and the idea is
+    // stranded forever (the CLI run gate also requires needs-research).
+    const to = sub === "block" ? "blocked" : issue.kind === "ideas" ? "needs-research" : "todo";
     assertNoActiveRun(l, issue.slug, sub);
     const moved = moveIssue(l, issue.slug, to);
     process.stdout.write(`${sub}ed ${issue.slug} → ${moved?.rel ?? ""}\n`);

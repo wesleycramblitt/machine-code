@@ -14,6 +14,10 @@ base_url = "http://127.0.0.1:8188"
 funded = false
 modes = ["local"]
 engine_rank = 5
+# Bare /models listings carry no context/max-token metadata; these fallbacks
+# let the models enter the catalogue. Override in ~/.machine_code/data/providers/.
+default_context = 32768
+default_max_tokens = 8192
 
 [billing]
 kind = "free"

@@ -7,7 +7,7 @@
  */
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { findIssue, issueActionable } from "../../plan/issues.js";
+import { findIssue, humanRunnableIssue } from "../../plan/issues.js";
 import { layout } from "../../paths.js";
 import { isApprovable } from "../../tasks/issue.js";
 import { issueDeleteTarget } from "./delete-keys.js";
@@ -28,10 +28,10 @@ export function handleIssueKeys(s: TuiState, ctx: KeyServices, data: string): bo
     if (!slug) return;
     const issue = findIssue(l, slug);
     const agent = issue?.kind === "ideas" ? "architect" : issue?.kind === "references" ? "reference" : "engineer";
-    // A finished or human-gated issue cannot be a run's work item. Open the
-    // composer with it as reference context instead: new work built on top of
-    // it, without re-running or re-merging it.
-    if (issue && !issueActionable(issue)) {
+    // A finished or human-gated issue cannot be a run's work item. A blocked
+    // issue is different: a human explicitly asking to run it wants a retry,
+    // so it stays the work item (startNewRun unblocks a blocked idea first).
+    if (issue && !humanRunnableIssue(issue)) {
       const hint = issue.status === "done" ? "; approve it with a" : "";
       ctx.notify(`${slug} is ${issue.status} — referenced as context${hint}`);
       ctx.startNewRun(undefined, l.repoRoot, { agent, references: [slug] });
@@ -71,10 +71,10 @@ export function handleIssueKeys(s: TuiState, ctx: KeyServices, data: string): bo
     return true;
   }
   if (data === "b" && slug) {
-    // `b` toggles block/unblock for features and bugs. Ideas and references
-    // have no blocked status, so the key does nothing for them.
+    // `b` toggles block/unblock for everything except references. Ideas do
+    // have a blocked status (ideas/blocked/ after a failed architect run).
     const issue = findIssue(l, slug);
-    if (issue && (issue.kind === "features" || issue.kind === "bugs")) {
+    if (issue && issue.kind !== "references") {
       spawnCli(["issue", issue.status === "blocked" ? "unblock" : "block", slug],
         issue.status === "blocked" ? `unblock ${slug} queued` : `block ${slug} queued`);
     }

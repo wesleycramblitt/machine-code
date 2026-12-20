@@ -79,6 +79,15 @@ export function issueActionable(issue: Pick<Issue, "kind" | "status">): boolean 
   if (issue.kind === "references") return issue.status === "todo";
   return (ENGINEER_WORK_STATUSES as readonly string[]).includes(issue.status);
 }
+
+/** Whether a human-started run may take this issue as its work item. Blocked
+ * is the human override: a blocked issue means "retry this once more", which
+ * is different from the orchestrator's automatic dispatch (issueActionable).
+ * A blocked idea still needs unblocking to needs-research before its architect
+ * run, since the CLI gate requires that status. */
+export function humanRunnableIssue(issue: Pick<Issue, "kind" | "status">): boolean {
+  return issueActionable(issue) || issue.status === "blocked";
+}
 /** Display-only status for a todo item with a live run. */
 export type DisplayStatus = IssueStatus | "in-progress";
 

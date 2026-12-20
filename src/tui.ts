@@ -15,7 +15,7 @@ import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { layout, type Layout } from "./paths.js";
 import { defaultAcceptance } from "./tui/screens/issue-composer/keys.js";
-import { findIssue, issueActionable, listIssues, updateIssueContents, writeIssue, type Issue } from "./plan/issues.js";
+import { findIssue, humanRunnableIssue, listIssues, moveIssue, updateIssueContents, writeIssue, type Issue } from "./plan/issues.js";
 import { effectiveStatus } from "./plan/lifecycle.js";
 import { orchestratorCounters } from "./orchestration/scheduler.js";
 import { readOrchestratorState, type OrchestratorSettings } from "./orchestration/store.js";
@@ -67,7 +67,7 @@ import { toolSchemaChars } from "./tools/schema.js";
 import { AGENT_NAMES, agentDef, normalizeAgentName, roleSkillPresets } from "./agents.js";
 import { AMBIGUITY_MODES, resolveAgent, resolveAgentConfig } from "./agents/config.js";
 import { createModelsCollection, providerStatuses } from "./models.js";
-import { fundedProviderIds } from "./data.js";
+import { fundedProviderIds, isLocalProviderID } from "./data.js";
 import { loadCatalogue } from "./catalogue/load.js";
 import { filterModels } from "./catalogue/query.js";
 import type { CatalogueDocument, CatalogueRow } from "./catalogue/types.js";
@@ -347,11 +347,19 @@ export async function runTui(): Promise<void> {
     s.newRunRepo = repoRoot;
     const slug = itemSlug ?? seed?.item;
     const issue = slug ? findIssue(layout(repoRoot), slug) : undefined;
-    // Only an actionable issue may be the run's work item. A done/researched
-    // issue (or one waiting on a human) is context: attaching it would re-run
-    // or re-merge work that already landed. Every caller — issue page, runs
-    // list, a run row — funnels through here, so the rule lives here.
-    const actionableIssue = issue && issueActionable(issue);
+    // Only an actionable issue may be the run's work item. The CLI makes one
+    // exception: a human who names a blocked issue explicitly wants a retry
+    // (the orchestrator never re-dispatches blocked issues on its own). Honor
+    // that here too, instead of silently turning the issue into context.
+    // Every caller — issue page, runs list, a run row — funnels through here.
+    const blocked = issue?.status === "blocked";
+    const actionableIssue = issue && humanRunnableIssue(issue);
+    if (blocked && issue?.kind === "ideas") {
+      // An architect run requires needs-research; unblock first so the human's
+      // retry is actually runnable instead of rejected by the CLI gate.
+      moveIssue(layout(repoRoot), issue.slug, "needs-research");
+      notify(`${issue.slug} unblocked → needs-research`);
+    }
     const attached = actionableIssue ? slug : undefined;
     // An issue is the work item and always decides the agent (ideas→architect,
     // references→reference, features/bugs→engineer). A seed agent must never
@@ -1777,6 +1785,12 @@ export async function runTui(): Promise<void> {
     }
     const previousPrompt = s.newrun.item ? findIssue(layout(s.newRunRepo), s.newrun.item)?.prompt ?? "" : "";
     const previousRel = s.newrun.item ? findIssue(layout(s.newRunRepo), s.newrun.item)?.rel : undefined;
+    // Same human-override as startNewRun: a blocked idea must be back in
+    // needs-research before the CLI's architect gate will accept the run.
+    if (issue.status === "blocked" && issue.kind === "ideas") {
+      moveIssue(layout(s.newRunRepo), issue.slug, "needs-research");
+      notify(`${issue.slug} unblocked → needs-research`);
+    }
     s.newrun.item = issue.slug;
     // Single main: drop the previous main's auto-include so it cannot linger
     // as a phantom reference.
@@ -1828,8 +1842,9 @@ export async function runTui(): Promise<void> {
       weights,
       sort: "fit",
     }).filter((row) => {
-      if (s.newrun.tier === "local") return row.providerID === "ollama";
-      if (s.newrun.tier === "paid") return row.providerID !== "ollama";
+      const local = isLocalProviderID(row.providerID);
+      if (s.newrun.tier === "local") return local;
+      if (s.newrun.tier === "paid") return !local;
       return true;
     });
     const contextChars = (s.newRunPreviewCache?.context.chars ?? 0) + s.newrun.prompt.length + 2_000;

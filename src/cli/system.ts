@@ -210,9 +210,9 @@ export function policyTemplate(): string {
   return `# machine_code machine config (global defaults)
 [selection]
 tier = "paid"              # paid | local
-# free_cloud_models_enabled = false  # allow zero-price cloud offers (ollama is always selectable)
+# free_cloud_models_enabled = false  # allow zero-price cloud offers (local engines are always selectable)
 # first_token_timeout_ms = 60000   # abandon a stalled call; cool it and retry
-# ollama_first_token_timeout_ms = 300000  # local Ollama waits far longer; it may be busy
+# ollama_first_token_timeout_ms = 300000  # first-token timeout for local engines (kept key for compatibility)
 # min_fit = 7.0            # global role-weighted capability floor
 # min_capability = 0       # neutral composite safety floor (optional)
 # min_context = 32000

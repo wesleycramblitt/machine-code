@@ -184,8 +184,10 @@ export function renderIssue(props: IssueProps): IssueFrame {
       ...(branchState !== null && branchState.state.code !== "missing"
         ? [command("rb", "Reset Branch", undefined, Y)]
         : []),
-      // Block/unblock: only features and bugs have a blocked status.
-      ...(issue && (issue.kind === "features" || issue.kind === "bugs")
+      // Block/unblock: ideas park in ideas/blocked/ after a failed architect
+      // run, and features/bugs after a hard-blocked run. Every kind except
+      // references can be blocked and must be unblockable from here.
+      ...(issue && issue.kind !== "references"
         ? [command("b", issue.status === "blocked" ? "Unblock" : "Block", undefined, issue.status === "blocked" ? G : Y)]
         : []),
       command("d", "Delete", undefined, RED),

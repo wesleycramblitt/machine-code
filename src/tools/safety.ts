@@ -50,6 +50,23 @@ export const SECRET_GLOBS = [
 
 export class ToolError extends Error {}
 
+/**
+ * Resolve a caller path, with the sudo escape hatch.
+ *
+ * The sudo role is the only unbounded role ("full filesystem access"). Its
+ * `sudo:exec` capability must let read tools reach absolute paths outside the
+ * run root; every other role stays bound to the worktree. Relative paths keep
+ * resolving against the root for sudo too, so run-relative behavior is intact.
+ */
+export function resolveToolPath(
+  root: string,
+  callerPath: string,
+  capabilities: readonly string[] | undefined,
+): string {
+  if (capabilities?.includes("sudo:exec") && isAbsolute(callerPath)) return resolve(callerPath);
+  return resolveWithin(root, callerPath);
+}
+
 /** Resolve a caller path inside root; reject escapes, including symlink hops. */
 export function resolveWithin(root: string, callerPath: string): string {
   const base = resolve(root);

@@ -32,6 +32,8 @@ export function createModelsCollection(): MutableModels {
           envKeys: def.envKeys,
           keyless: def.keyless === true || def.discovery === "ollama",
           kind: def.discovery === "ollama" ? "ollama" : "openai-compatible",
+          defaultContext: def.defaultContext,
+          defaultMaxTokens: def.defaultMaxTokens,
         }),
       );
     }

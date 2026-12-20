@@ -111,7 +111,7 @@ export interface MachineConfig {
     tier: SelectionTier;
     firstTokenTimeoutMs: number;
     ollamaFirstTokenTimeoutMs: number | undefined;
-    /** Allow zero-price cloud offers in selection (default false). Local ollama rows are always exempt. */
+    /** Allow zero-price cloud offers in selection (default false). Local inference-engine rows are always exempt. */
     freeCloudModelsEnabled: boolean;
   };
   /** Availability probes ([availability]). */

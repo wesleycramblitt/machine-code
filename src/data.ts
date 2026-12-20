@@ -90,6 +90,12 @@ export interface ProviderDefinition {
    * engines serve the same model and all cost zero; unset = lowest
    * preference. Pure ordering hint — compatibility is discovered live. */
   engineRank?: number;
+  /** Context window / max output used for live models whose /models listing
+   * omits those numbers (typical of local OpenAI-compatible engines). Without
+   * a fallback such rows fail hasListingMetadata and never enter the
+   * catalogue, so only Ollama (which reports context via /api/show) shows up. */
+  defaultContext?: number;
+  defaultMaxTokens?: number;
   billing?: ProviderBilling;
   /** Treat every row from this provider as free (zero pricing + free flag).
    * Machine-local escape hatch for accounts that only ever use a provider's
@@ -116,6 +122,8 @@ interface RawProvider {
   free_supported?: unknown;
   modes?: unknown;
   engine_rank?: unknown;
+  default_context?: unknown;
+  default_max_tokens?: unknown;
   cost_multiplier?: unknown;
   live_listings?: unknown;
   assume_free?: unknown;
@@ -151,6 +159,12 @@ function providerDefinition(value: RawProvider): ProviderDefinition {
       : {}),
     ...(typeof value.engine_rank === "number" && value.engine_rank >= 0
       ? { engineRank: value.engine_rank }
+      : {}),
+    ...(typeof value.default_context === "number" && value.default_context > 0
+      ? { defaultContext: value.default_context }
+      : {}),
+    ...(typeof value.default_max_tokens === "number" && value.default_max_tokens > 0
+      ? { defaultMaxTokens: value.default_max_tokens }
       : {}),
     ...(typeof value.cost_multiplier === "number" && value.cost_multiplier >= 0
       ? { costMultiplier: value.cost_multiplier }

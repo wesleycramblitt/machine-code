@@ -13,7 +13,7 @@ import { webFetchTool } from "./web-fetch.js";
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { runProc } from "../proc.js";
-import { SEARCH_CAP_BYTES, ToolError, assertRegularFile, capText, excludeGlobs, expandGlobBraces, globToRegExp, isBinaryFile, isIssuesPath, isSecretPath, issuesWriteError, missingFileHint, numberLinesCapped, resolveWithin, toRelative } from "./safety.js";
+import { SEARCH_CAP_BYTES, ToolError, assertRegularFile, capText, excludeGlobs, expandGlobBraces, globToRegExp, isBinaryFile, isIssuesPath, isSecretPath, issuesWriteError, missingFileHint, numberLinesCapped, resolveToolPath, resolveWithin, toRelative } from "./safety.js";
 import {
   buildRepoMap,
   extractSymbols,
@@ -86,6 +86,12 @@ export interface ToolContext {
   canAsk?: boolean;
   /** Plan-mode gate: returns a block message until the plan is approved. */
   planGate?: () => string | null;
+}
+
+/** Path resolution for read tools: sudo can reach absolute paths outside the
+ * run root, other roles stay inside the worktree. */
+function resolveFor(ctx: ToolContext, callerPath: string): string {
+  return resolveToolPath(ctx.root, callerPath, ctx.capabilities);
 }
 
 function ok(text: string): AgentToolResult<undefined> {
@@ -1177,7 +1183,7 @@ export function searchTool(ctx: ToolContext): AgentTool<typeof SearchParams> {
     parameters: SearchParams,
     prepareArguments: (args) => cleanSearchArgs(args) as Static<typeof SearchParams>,
     async execute(_id, params: Static<typeof SearchParams>) {
-      const scope = params.path ? resolveWithin(ctx.root, params.path) : ctx.root;
+      const scope = params.path ? resolveFor(ctx, params.path) : ctx.root;
       // `mode` is intentionally absent from the model-visible schema: the
       // harness routes every query itself. It is still honored when present
       // (tests, internal callers), with auto as the default.
@@ -2010,7 +2016,14 @@ export function commandTool(ctx: ToolContext): AgentTool<typeof CommandParams> {
         // and burns turns in a build loop; worse, a mid-run gate pass proves
         // nothing the runner did not execute itself. Gates call runCommand
         // directly and are unaffected by this refusal.
-        if (params.name.startsWith("gate:") && params.action === "run") {
+        // The sudo role is unbounded and owns its own verification: it may run
+        // gates on demand. Every other role leaves gates to the runner so a
+        // model cannot loop on reassuring build passes.
+        if (
+          params.name.startsWith("gate:") &&
+          params.action === "run" &&
+          !(ctx.capabilities ?? []).includes("sudo:exec")
+        ) {
           return fail(
             `${params.name} runs in gates after finish; models cannot run gates. ` +
             `Finish the change and the gates run it — gate output comes back to you if it fails.`,
@@ -2313,7 +2326,7 @@ function globScope(ctx: ToolContext, requestedPath: string, requestedPattern: st
       mount: true,
     };
   }
-  const scope = requestedPath ? resolveWithin(ctx.root, requestedPath) : ctx.root;
+  const scope = requestedPath ? resolveFor(ctx, requestedPath) : ctx.root;
   return {
     scope,
     pattern: requestedPattern,

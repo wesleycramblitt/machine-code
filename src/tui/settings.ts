@@ -40,7 +40,7 @@ export function buildSettings(
       label: "Selection tier",
       value: machine.selection.tier,
       file: configFile,
-      detail: "paid: remote models (non-ollama); local: ollama models only.",
+      detail: "paid: remote models; local: local inference engines (ollama, vLLM, llama.cpp, SGLang, ...) only.",
       editable: true,
       choices: ["paid", "local"],
     });
@@ -50,7 +50,7 @@ export function buildSettings(
       label: "Free cloud models",
       value: bool(machine.selection.freeCloudModelsEnabled),
       file: configFile,
-      detail: "Allow zero-price cloud offers in selection (free_cloud_models_enabled). Ollama is always exempt.",
+      detail: "Allow zero-price cloud offers in selection (free_cloud_models_enabled). Local engines are always exempt.",
       editable: false,
     });
     rows.push({
