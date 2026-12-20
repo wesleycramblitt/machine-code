@@ -45,12 +45,16 @@ export async function ensureCommitted(
   let base = `origin/${branch}`;
   if (!(await refExists(path, base))) base = branch;
   if (!(await refExists(path, base))) base = baseRef ?? branch;
-  const ahead = await runProc("git", ["rev-list", "--no-merges", "--count", `${base}..HEAD`], {
+  // Compare the branch's content against the base, not its commit count: a
+  // branch can carry its work inside merge commits (which `rev-list
+  // --no-merges` excludes), and a commit that reverts itself has nothing to
+  // merge. `base...HEAD` diffs from the merge base, so commits the base
+  // already contains never count as work. Exit 0 = identical, 1 = changes.
+  const diff = await runProc("git", ["diff", "--quiet", `${base}...HEAD`], {
     cwd: path,
     timeoutMs: 30_000,
   });
-  if (ahead.outcome !== "exit" || ahead.code !== 0) return null;
-  if ((Number(ahead.stdout.trim()) || 0) === 0) return null;
+  if (diff.outcome !== "exit" || diff.code !== 1) return null;
   const head = await runProc("git", ["rev-parse", "HEAD"], { cwd: path, timeoutMs: 30_000 });
   return head.stdout.trim() || null;
 }

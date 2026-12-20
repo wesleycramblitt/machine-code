@@ -88,6 +88,40 @@ describe("runnableIssues", () => {
       { running: 1, awaiting: 0, failed: 1 },
     );
   });
+
+  const at = (id, itemId, status, startedAt, extra = {}) => ({ id, itemId, status, startedAt, ...extra });
+
+  it("parks a failed-gates issue whose latest run was blocked", () => {
+    const feature = issue("stuck", "features", "failed-gates");
+    const runs = [at("r1", "stuck", "blocked", "2026-12-20T10:00:00Z")];
+    assert.deepEqual(runnableIssues([feature], runs, ["r1"]), []);
+  });
+
+  it("re-dispatches after a human moves the parked issue back to todo", () => {
+    const feature = issue("stuck", "features", "todo");
+    const runs = [at("r1", "stuck", "blocked", "2026-12-20T10:00:00Z")];
+    assert.deepEqual(runnableIssues([feature], runs, ["r1"]), [feature]);
+  });
+
+  it("the latest run decides: a later completed run un-parks the issue", () => {
+    const feature = issue("progressed", "features", "failed-gates");
+    const runs = [
+      at("r1", "progressed", "blocked", "2026-12-20T10:00:00Z"),
+      at("r2", "progressed", "completed", "2026-12-20T10:05:00Z"),
+    ];
+    assert.deepEqual(runnableIssues([feature], runs, ["r1", "r2"]), [feature]);
+  });
+
+  it("model exhaustion is infrastructure and never parks an issue", () => {
+    const feature = issue("unlucky", "features", "failed-gates");
+    const runs = [at("r1", "unlucky", "blocked", "2026-12-20T10:00:00Z", { exhaustedModels: true })];
+    assert.deepEqual(runnableIssues([feature], runs, ["r1"]), [feature]);
+  });
+
+  it("does not park a failed-gates issue that has no runs yet", () => {
+    const feature = issue("fresh", "features", "failed-gates");
+    assert.deepEqual(runnableIssues([feature], [], []), [feature]);
+  });
 });
 
 describe("modelExhaustionRun", () => {

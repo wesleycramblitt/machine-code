@@ -34,7 +34,8 @@ export interface AgentModeConfig {
  * agent gets sensible behavior without edits to src/loop.ts.
  */
 export interface AgentLoopConfig {
-  /** Tool names whose successful call counts as material progress. */
+  /** Tool names whose successful call counts as material progress (drives
+   * the progress nudge only; it never blocks a run). */
   progressTools: readonly string[];
   /**
    * Command names (matched against the `command` tool's `name` argument) that
@@ -42,11 +43,6 @@ export interface AgentLoopConfig {
    * Empty means every command counts when `command` is a progress tool.
    */
   progressCommands: readonly string[];
-  /**
-   * Consecutive turns with no material progress before the run blocks. 0
-   * disables the breaker. This is the backstop for a nudge-resistant model.
-   */
-  maxIdleTurns: number;
   /** Nudge text. `{streak}`, `{actions}` are replaced. Omit for a default. */
   nudge?: string;
   /** Gate-failure instruction. `{attempt}`, `{max}` are replaced. Omit for a default. */
@@ -115,7 +111,7 @@ interface RoleData {
   allowed_paths?: unknown;
   required_skills?: unknown;
   selection?: unknown;  /* TOML table: min_fit, axes, etc. */
-  /** TOML table: progress_tools, progress_commands, max_idle_turns, etc. */
+  /** TOML table: progress_tools, progress_commands, nudge, max_calls, etc. */
   loop?: unknown;
   weights?: Record<string, unknown>;
   /** Per-skill context-mode preset table: `[skills] clean-code = "include"`. */
@@ -352,9 +348,6 @@ function loopConfig(role: RoleData): AgentLoopConfig {
       ? ["edit", "write", "finish"]
       : ["finish"];
   const progressCommands = strings(table.progress_commands);
-  // Stall breaking is opt-in. The global call ceiling (250) is the default
-  // budget; a role that wants a tighter idle breaker sets `max_idle_turns`.
-  const maxIdle = asNum(table, "max_idle_turns") ?? 0;
   const nudge = typeof table.nudge === "string" && table.nudge.trim() ? table.nudge.trim() : undefined;
   const gateFailure =
     typeof table.gate_failure === "string" && table.gate_failure.trim() ? table.gate_failure.trim() : undefined;
@@ -362,7 +355,6 @@ function loopConfig(role: RoleData): AgentLoopConfig {
   return {
     progressTools,
     progressCommands,
-    maxIdleTurns: Math.max(0, Math.floor(maxIdle)),
     ...(nudge ? { nudge } : {}),
     ...(gateFailure ? { gateFailure } : {}),
     ...(maxCalls !== undefined ? { maxCalls } : {}),

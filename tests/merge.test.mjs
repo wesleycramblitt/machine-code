@@ -423,4 +423,65 @@ describe("ensureCommitted base branch", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it("sees work that lives inside a merge commit", async () => {
+    const { root, git } = repo();
+    const parent = mkdtempSync(join(tmpdir(), "mc-merge-wt-"));
+    const wt = join(parent, "wt");
+    try {
+      // Side branch carries the work; the feature branch only merges it in.
+      git("checkout", "-q", "-b", "side");
+      writeFileSync(join(root, "b.txt"), "work\n");
+      git("add", "b.txt");
+      git("commit", "-q", "-m", "side work");
+      git("checkout", "-q", "-b", "feature", "main");
+      git("merge", "-q", "--no-ff", "-m", "merge side", "side");
+      const head = git("rev-parse", "HEAD");
+      const base = git("rev-parse", "main");
+      git("checkout", "-q", "main");
+      git("worktree", "add", "-q", wt, "feature");
+
+      // rev-list --no-merges reports 0 here; the branch content still differs.
+      const commit = await ensureCommitted(wt, base, "probe", "main");
+      assert.equal(commit, head);
+    } finally {
+      try {
+        git("worktree", "remove", "--force", wt);
+      } catch {
+        // best effort cleanup
+      }
+      rmSync(parent, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("reports no change when the branch content equals the base", async () => {
+    const { root, git } = repo();
+    const parent = mkdtempSync(join(tmpdir(), "mc-merge-wt-"));
+    const wt = join(parent, "wt");
+    try {
+      // A commit that reverts itself leaves no net change to merge.
+      git("checkout", "-q", "-b", "feature");
+      writeFileSync(join(root, "a.txt"), "changed\n");
+      git("add", "a.txt");
+      git("commit", "-q", "-m", "change");
+      writeFileSync(join(root, "a.txt"), "base\n");
+      git("add", "a.txt");
+      git("commit", "-q", "-m", "revert");
+      const base = git("rev-parse", "main");
+      git("checkout", "-q", "main");
+      git("worktree", "add", "-q", wt, "feature");
+
+      const commit = await ensureCommitted(wt, base, "probe", "main");
+      assert.equal(commit, null);
+    } finally {
+      try {
+        git("worktree", "remove", "--force", wt);
+      } catch {
+        // best effort cleanup
+      }
+      rmSync(parent, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

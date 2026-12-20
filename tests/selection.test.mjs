@@ -126,7 +126,6 @@ describe("role loop config", () => {
     assert.equal(architect.loop.maxCalls, undefined);
     assert.equal(engineer.loop.maxCalls, undefined);
     assert.equal(question.loop.maxCalls, undefined);
-    assert.equal(engineer.loop.maxIdleTurns, 0);
     assert.equal(engineer.maxTurns, undefined);
   });
 });

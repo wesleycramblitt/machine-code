@@ -363,8 +363,6 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
   // ceiling so a weak model cannot burn hundreds of calls before the loop
   // notices. `input.maxCalls` (explicit caller override) wins.
   const maxCalls = input.maxCalls ?? input.agent.loop.maxCalls ?? MAX_CALLS;
-  /** Turns without material progress before the run blocks; 0 disables. */
-  const maxIdleTurns = input.agent.loop.maxIdleTurns;
   const ceiling = effectiveOutputCeiling(input.agent, input.machine);
   /** Lowered on an account funds/quota error so the next request fits the balance. */
   let outputDownshift: number | undefined;
@@ -1102,9 +1100,6 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
     let appliedError: { key: string; message: string } | undefined;
     let turnCapHit = false;
     let modelCallCapHit = false;
-    /** The stall breaker fired: consecutive turns with no material progress. */
-    let idleCapHit = false;
-    let idleStreak = 0;
     /** The model kept asking for tools this role does not have. */
     let unavailableToolHalt = false;
     let unavailableToolErrors = 0;
@@ -1987,19 +1982,6 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
             const recorded = isMaterialProgress(successfulCalls, input.agent.loop);
             if (recorded) readOnlyStreak = 0;
             else if (turnCalls.length > 0) readOnlyStreak += 1;
-            // A nudge-resistant model gets a bounded number of read-only
-            // turns. Without this, a weak provider can burn the whole call
-            // budget one inspect at a time.
-            if (maxIdleTurns > 0 && readOnlyStreak >= maxIdleTurns && !finishRequested) {
-              idleCapHit = true;
-              idleStreak = readOnlyStreak;
-              recorder.event("idle_cap", {
-                streak: readOnlyStreak,
-                maxIdleTurns,
-                actions: progressActions(input.agent.loop),
-              });
-              agent?.abort();
-            }
             for (const block of turnCalls) {
               if (block.type !== "toolCall" || block.name !== "inspect") continue;
               const rawArgs = (block.arguments ?? {}) as Record<string, unknown>;
@@ -2506,9 +2488,6 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
       } else if (failedCallHalt) {
         status = "blocked";
         error = `model repeated an identical failed ${failedCallHaltTool} call; stopped`;
-      } else if (idleCapHit) {
-        status = "blocked";
-        error = `no material progress for ${idleStreak} turns; stopped to prevent a runaway`;
       } else if (stop === "aborted") {
         status = "interrupted";
       } else if (stop === "error") {

@@ -15,13 +15,11 @@ import {
 const engineer = {
   progressTools: ["edit", "write", "finish"],
   progressCommands: [],
-  maxIdleTurns: 12,
 };
 
 const architect = {
   progressTools: ["command", "ask", "finish"],
   progressCommands: ["issue:create", "issue:update"],
-  maxIdleTurns: 15,
   nudge:
     "No material curation progress in {streak} turns. Advance now: {actions}, or call `finish`.",
 };
@@ -29,7 +27,6 @@ const architect = {
 const reference = {
   progressTools: ["command", "finish"],
   progressCommands: ["reference:write", "reference:reindex"],
-  maxIdleTurns: 15,
 };
 
 function call(name, args) {

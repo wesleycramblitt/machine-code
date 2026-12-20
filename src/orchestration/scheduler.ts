@@ -99,6 +99,12 @@ const PRIORITY_ORDER: Record<string, number> = { high: 0, medium: 1, low: 2 };
  * Every run attached to it is deprecated, including failures: old blocked
  * runs must never be used as a reason to re-dispatch it.
  *
+ * A feature/bug parked in `failed-gates` whose latest run ended `blocked` or
+ * `failed` is not re-dispatched: the same work would fail the same way and
+ * burn another run (observed: merge failures re-queued endlessly). A human
+ * retry (moving it back to `todo`) makes it runnable again; model exhaustion
+ * is infrastructure, not issue failure, so those runs never park.
+ *
  * `startedSlugs` names the orchestrator's dispatched issues; only those that
  * still have an active run in `runs` count as running for the footprint
  * rule, so a finished run never blocks re-dispatching.
@@ -109,6 +115,24 @@ export function runnableIssues(
   startedSlugs: readonly string[],
 ): Issue[] {
   const known = new Set(issues.map((issue) => issue.slug));
+  /** Latest run per issue slug (startedAt, falling back to input order). */
+  const latestRun = new Map<string, RunSummary>();
+  for (const run of runs) {
+    const slug = runItemId(run);
+    if (!slug) continue;
+    const time = Date.parse(run.startedAt ?? "");
+    const at = Number.isFinite(time) ? time : 0;
+    const previous = latestRun.get(slug);
+    const previousAt = previous ? Date.parse(previous.startedAt ?? "") : NaN;
+    if (!previous || at >= (Number.isFinite(previousAt) ? previousAt : 0)) latestRun.set(slug, run);
+  }
+  const parked = (issue: Issue): boolean => {
+    if (issue.status !== "failed-gates") return false;
+    const last = latestRun.get(issue.slug);
+    if (!last) return false;
+    if (last.exhaustedModels === true) return false;
+    return RUN_FAILURE_STATES.includes(last.status);
+  };
   const satisfied = new Set(
     issues
       .filter((issue) => issue.status === "done" || (issue.kind === "ideas" && issue.status === "researched"))
@@ -137,6 +161,7 @@ export function runnableIssues(
       } else if (!(ENGINEER_WORK_STATUSES as readonly string[]).includes(issue.status)) {
         return false;
       }
+      if (parked(issue)) return false;
       // `depends:` satisfied exactly like `unmetDepends` (src/tasks/issue.ts:63):
       // the dependency landed (`done`) or is a researched idea; renamed or
       // deleted dependencies must not block work forever. An ext:<mount>/<slug>

@@ -39,5 +39,4 @@ general = 0.1
 [loop]
 progress_tools = ["edit", "write", "command", "finish"]
 progress_commands = ["core:delete"]
-max_idle_turns = 6
 gate_failure = "The gate failed. Fix the result, then call `finish` again."
