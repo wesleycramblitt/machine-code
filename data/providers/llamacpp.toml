@@ -1,0 +1,19 @@
+# machine_code provider: llamacpp
+# Machine override: ~/.machine_code/data/providers/llamacpp.toml
+#
+# Local, keyless OpenAI-compatible endpoint (llama.cpp server). Models are
+# discovered live from GET /models; engine_rank is a static preference
+# used to pick the best engine when several serve the same model.
+
+id = "llamacpp"
+name = "llama.cpp"
+env_keys = []
+discovery = "openai-compatible"
+keyless = true
+base_url = "http://127.0.0.1:8080/v1"
+funded = false
+modes = ["local"]
+engine_rank = 3
+
+[billing]
+kind = "free"

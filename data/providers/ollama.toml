@@ -3,6 +3,8 @@
 #
 # Local, keyless OpenAI-compatible endpoint. Models are discovered from the
 # local Ollama daemon; embeddings are filtered out by the provider shim.
+# engine_rank is a static preference used to pick the best engine when
+# several serve the same model — Ollama ranks last (it is the slowest).
 
 id = "ollama"
 name = "Ollama"
@@ -12,6 +14,7 @@ keyless = true
 base_url = "http://127.0.0.1:11434/v1"
 funded = false
 modes = ["local"]
+engine_rank = 6
 
 [billing]
 kind = "free"

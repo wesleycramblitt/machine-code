@@ -86,6 +86,10 @@ export interface ProviderDefinition {
   freeSupported?: boolean;
   /** Billing/access modes: usage, subscription, free. */
   modes?: string[];
+  /** Local inference engine preference. Lower wins when several local
+   * engines serve the same model and all cost zero; unset = lowest
+   * preference. Pure ordering hint — compatibility is discovered live. */
+  engineRank?: number;
   billing?: ProviderBilling;
   /** Treat every row from this provider as free (zero pricing + free flag).
    * Machine-local escape hatch for accounts that only ever use a provider's
@@ -111,6 +115,7 @@ interface RawProvider {
   funded?: unknown;
   free_supported?: unknown;
   modes?: unknown;
+  engine_rank?: unknown;
   cost_multiplier?: unknown;
   live_listings?: unknown;
   assume_free?: unknown;
@@ -144,6 +149,9 @@ function providerDefinition(value: RawProvider): ProviderDefinition {
     ...(Array.isArray(value.modes)
       ? { modes: value.modes.filter((v): v is string => typeof v === "string") }
       : {}),
+    ...(typeof value.engine_rank === "number" && value.engine_rank >= 0
+      ? { engineRank: value.engine_rank }
+      : {}),
     ...(typeof value.cost_multiplier === "number" && value.cost_multiplier >= 0
       ? { costMultiplier: value.cost_multiplier }
       : {}),
@@ -174,6 +182,18 @@ function loadProviderLegacy(file: string): Record<string, ProviderDefinition> {
   return Object.fromEntries(
     Object.entries(raw.providers ?? {}).map(([id, value]) => [id, providerDefinition(value)]),
   );
+}
+
+/** True when a provider definition is a local inference engine (Ollama,
+ * vLLM, llama.cpp, SGLang, kTransformers, ComfyUI ...). Local providers are
+ * keyless, zero-cost, and the local tier is the only tier that selects them. */
+export function isLocalProvider(def: ProviderDefinition | undefined): boolean {
+  return def?.modes?.includes("local") === true;
+}
+
+/** True when a provider id resolves to a local inference engine. */
+export function isLocalProviderID(id: string): boolean {
+  return isLocalProvider(loadProviderDefinitions()[id]);
 }
 
 export function loadProviderDefinitions(): Record<string, ProviderDefinition> {

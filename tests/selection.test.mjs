@@ -203,15 +203,33 @@ describe("pinViability", () => {
     assert.ok(v.reasons.includes("no-match"));
   });
 
-  it("tier-clashed pin fails loud with a hint", () => {
-    const local = row("ollama/qwen3:27b", "ollama", "qwen3:27b", [6, 6, 6, 6, 6]);
+  it("paid-tier pin of a local model auto-selects the local tier", () => {
+    const local = row("ollama/qwen3:27b", "ollama", "qwen3:27b", [6, 6, 6, 6, 6],
+      { pricing: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } });
     const ctx = resolveSelectionContext({
       role: "engineer", layout: l, machine, tier: "paid", pin: { model: "ollama/qwen3:27b" },
     });
-    const v = pinViability(ctx, parts([local, weak()]));
-    assert.equal(v.ok, false);
-    assert.ok(v.reasons.includes("local-model"));
-    assert.match(v.hint, /--tier local/);
+    // Requesting a local model is intent to run locally, not a cloud demand:
+    // the paid-tier pin now runs as local instead of failing.
+    const v = pinViability(ctx, parts([local, weak()], { configuredProviders: new Set(["openrouter", "ollama"]) }));
+    assert.deepEqual(v, { ok: true });
+    const result = pickWithContext(ctx, parts([local, weak()], { configuredProviders: new Set(["openrouter", "ollama"]) }));
+    assert.ok(!("error" in result));
+    assert.equal(result.selected.key, "ollama/qwen3:27b");
+  });
+
+  it("local tier picks the best engine for a model by engine_rank", () => {
+    const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+    const m = (provider) =>
+      row(`${provider}/qwen3:27b`, provider, "qwen3:27b", [6, 6, 6, 6, 6], { pricing: zero });
+    // vllm engine_rank=1, llamacpp=3, ollama=6 (shipped defaults).
+    const rows = [m("ollama"), m("llamacpp"), m("vllm")];
+    const ctx = resolveSelectionContext({
+      role: "engineer", layout: l, machine, tier: "local",
+    });
+    const result = pickWithContext(ctx, parts(rows, { configuredProviders: new Set(["ollama", "llamacpp", "vllm"]) }));
+    assert.ok(!("error" in result));
+    assert.equal(result.selected.key, "vllm/qwen3:27b");
   });
 
   it("stale pin fails loud with a refresh hint", () => {

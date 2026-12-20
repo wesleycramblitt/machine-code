@@ -1,0 +1,19 @@
+# machine_code provider: comfyui
+# Machine override: ~/.machine_code/data/providers/comfyui.toml
+#
+# Local, keyless OpenAI-compatible endpoint (ComfyUI server). Models are
+# discovered live from GET /models; engine_rank is a static preference
+# used to pick the best engine when several serve the same model.
+
+id = "comfyui"
+name = "ComfyUI"
+env_keys = []
+discovery = "openai-compatible"
+keyless = true
+base_url = "http://127.0.0.1:8188"
+funded = false
+modes = ["local"]
+engine_rank = 5
+
+[billing]
+kind = "free"

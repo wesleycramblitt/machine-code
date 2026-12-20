@@ -20,7 +20,7 @@ import { effectiveOutputCeiling, DEFAULT_FIRST_TOKEN_TIMEOUT_MS, type MachineCon
 import { estimateCallCost } from "./catalogue/scoring.js";
 import { estimateTokens, pickWithContext, providerMultiplier, relaxPinForFailure, resolveSelectionContext } from "./select.js";
 import { applyClassification, classifyError, isProviderWideLimit, loadAvailability, saveAvailability } from "./availability.js";
-import { fundedProviderIds } from "./data.js";
+import { fundedProviderIds, isLocalProviderID } from "./data.js";
 import type { CatalogueRow } from "./catalogue/types.js";
 import type { AgentDef, AgentName } from "./agents.js";
 import { roleSkillPresets } from "./agents.js";
@@ -145,7 +145,7 @@ export interface RunLoopInput {
   seedFiles?: string[];
   /** Hint symbol ranges pre-filling the living map (rendered as turn-1 deltas). */
   seedRanges?: Array<{ path: string; range: [number, number] }>;
-  /** Selection tier (paid filters out ollama/free; local only allows ollama). */
+  /** Selection tier (paid filters out local engines/free; local only allows local engines). */
   tier?: import("./config.js").SelectionTier;
   /** Fallback tier when tier-one selection finds no eligible model. Absent or equal to tier means none. */
   tier2?: import("./config.js").SelectionTier;
@@ -386,7 +386,7 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
    * behavior is unchanged.
    */
   const isFreeRow = (row: { providerID: string; free?: boolean; pricing: { input: number; output: number } }): boolean =>
-    row.providerID !== "ollama" && (row.free === true || (row.pricing.input === 0 && row.pricing.output === 0));
+    !isLocalProviderID(row.providerID) && (row.free === true || (row.pricing.input === 0 && row.pricing.output === 0));
   // Free-retry semantics belong to the run's tier, not to the paid-tier
   // selection gate. `free_cloud_models_enabled` only allows paid runs to pick
   // free rows; a `--tier free` / orchestrator tier=free run is free even when
@@ -441,7 +441,7 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
    */
   const firstTokenTimeoutMsFor = (providerID: string): number | undefined => {
     const base = input.machine.selection?.firstTokenTimeoutMs ?? DEFAULT_FIRST_TOKEN_TIMEOUT_MS;
-    if (providerID !== "ollama") return base;
+    if (!isLocalProviderID(providerID)) return base;
     return input.machine.selection?.ollamaFirstTokenTimeoutMs;
   };
 

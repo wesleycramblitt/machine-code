@@ -23,7 +23,7 @@ import { isFreeModel } from "./catalogue/query.js";
 import type { AvailabilityState } from "./availability.js";
 import { isProviderDisabled, providerNeedsAuth } from "./availability.js";
 import type { Layout } from "./paths.js";
-import { loadProviderDefinitions } from "./data.js";
+import { isLocalProviderID, loadProviderDefinitions } from "./data.js";
 
 type AxisWeights = Record<CapabilityAxis, number>;
 
@@ -82,6 +82,8 @@ export interface CandidateScore {
   key: string;
   fit: number;
   estimatedCost: number;
+  /** Provider engine preference (lower = preferred); undefined = lowest. */
+  engineRank?: number;
 }
 
 export interface RejectedCandidate {
@@ -127,7 +129,7 @@ export interface PickInput {
   hasRuntimeModel?: (providerID: string, id: string) => boolean;
   /** Provider/model availability state (M2). */
   availability?: AvailabilityState;
-  /** Selection tier: "paid" filters out ollama; "local" only allows ollama; "free" only allows free rows. */
+  /** Selection tier: "paid" filters out local engines; "local" only allows local engines; "free" only allows free rows. */
   tier?: SelectionTier;
 }
 
@@ -210,6 +212,32 @@ export function relaxPinForFailure(
   return { pin: { model, provider }, dropped };
 }
 
+/** A row belongs to a local inference engine (Ollama, vLLM, llama.cpp,
+ * SGLang, kTransformers, ComfyUI ...). Local rows are keyless and zero-cost;
+ * the local tier is the only tier that selects them. */
+function isLocalRow(row: CatalogueRow): boolean {
+  return isLocalProviderID(row.providerID);
+}
+
+/** True when the requested pin targets a local provider: an explicit local
+ * provider id, or a model served only by local providers. A model also
+ * served in the cloud does not force the local tier. */
+function pinPinsLocal(input: PickInput): boolean {
+  if (input.requireProvider) return isLocalProviderID(input.requireProvider);
+  if (!input.requireModel) return false;
+  const matched = input.catalogue.filter((row) => matchesModel(row, input.requireModel!));
+  if (matched.length === 0) return false;
+  return matched.every((row) => isLocalProviderID(row.providerID));
+}
+
+/** A paid-tier pick that targets a local model runs as local automatically:
+ * a `--model ollama/...` or `--provider vllm` request is an intent to use
+ * the local engine, not a demand for a cloud row. */
+function effectiveTier(input: PickInput): SelectionTier {
+  if (input.tier === "paid" && pinPinsLocal(input)) return "local";
+  return input.tier ?? "paid";
+}
+
 function rejectReason(
   row: CatalogueRow,
   input: PickInput,
@@ -217,20 +245,22 @@ function rejectReason(
   weights: AxisWeights,
 ): string | null {
   const def = input.agentDef;
-  const isFreeTier = input.tier === "free";
-  if (input.tier === "local" && row.providerID !== "ollama") return "paid-model";
-  if (input.tier === "paid" && row.providerID === "ollama") return "local-model";
+  const tier = effectiveTier(input);
+  const isFreeTier = tier === "free";
+  const local = isLocalRow(row);
+  if (tier === "local" && !local) return "paid-model";
+  if (tier === "paid" && local) return "local-model";
   // Free tier selects only zero-price rows on free-supported providers.
   if (isFreeTier && !isFreeModel(row)) return "paid-model";
   if (isFreeTier && loadProviderDefinitions()[row.providerID]?.freeSupported !== true) return "provider-free-unsupported";
   // Free (zero-cost) cloud offers are gated by selection.free_cloud_models_enabled.
   // Off (default): no paid tier may select them — they are unreliable API giveaways,
-  // not production models. Local ollama rows are zero-price by nature and are
-  // never rejected here; they fail earlier on tier checks when mismatched.
+  // not production models. Local rows are zero-price by nature and are never
+  // rejected here; they fail earlier on tier checks when mismatched.
   // Free tier bypasses this gate: it selects only free rows by construction.
   if (
     !isFreeTier &&
-    row.providerID !== "ollama" &&
+    !local &&
     !input.machine.selection.freeCloudModelsEnabled &&
     isFreeModel(row)
   ) return "free-model";
@@ -257,9 +287,9 @@ function rejectReason(
   if (row.coding === false) return "non-coding-model";
   if (isMetaRouter(row)) return "router-model";
   if (def.toolCall && !row.toolCall) return "no-tool-support";
-  // Local tier models (Ollama) are zero-cost and don't need a funded provider.
+  // Local tier models are zero-cost and don't need a funded provider.
   // Free tier calls have no spend either.
-  if (!isFreeTier && input.tier !== "local" && input.fundedProviders && !input.fundedProviders.has(row.providerID)) return "unfunded-provider";
+  if (!isFreeTier && tier !== "local" && input.fundedProviders && !input.fundedProviders.has(row.providerID)) return "unfunded-provider";
   if (def.minFit > 0 && capabilityFit(row.scores, weights) < def.minFit) {
     return "below-min-fit";
   }
@@ -268,7 +298,7 @@ function rejectReason(
   }
   // Per-axis floors skip local only; local models use metadata-based
   // scores in the 3-6 range and would almost always fail the paid-tier floors.
-  if (input.tier !== "local") {
+  if (tier !== "local") {
     for (const axis of CAPABILITY_AXES) {
       const floor = def.minAxes?.[axis];
       if (floor !== undefined && floor > 0 && row.scores[axis] < floor) return `below-min-${axis}`;
@@ -319,11 +349,21 @@ export function pick(input: PickInput): PickResult | PickFailure {
     }
     const fit = capabilityFit(row.scores, weights);
     const cost = effectiveCallCost(row, estimate.inputTokens, estimate.outputTokens, input.machine);
-    candidates.push({ key: row.key, fit, estimatedCost: cost });
+    const def = loadProviderDefinitions()[row.providerID];
+    candidates.push({
+      key: row.key,
+      fit,
+      estimatedCost: cost,
+      ...(def?.engineRank !== undefined ? { engineRank: def.engineRank } : {}),
+    });
   }
 
   // Free tier: all candidates cost zero, so sort by fit descending.
-  // Paid/local: sort by cost ascending, ties broken by fit descending.
+  // Paid/local: sort by cost ascending, ties broken by fit descending, then
+  // by engine preference (lower engine_rank wins; unset ranks lowest) when
+  // several local engines serve the same model at zero cost, then by key.
+  const engineOrder = (rank: number | undefined): number =>
+    rank === undefined ? Number.MAX_SAFE_INTEGER : rank;
   if (input.tier === "free") {
     candidates.sort((a, b) => {
       if (b.fit !== a.fit) return b.fit - a.fit;
@@ -333,6 +373,8 @@ export function pick(input: PickInput): PickResult | PickFailure {
     candidates.sort((a, b) => {
       if (a.estimatedCost !== b.estimatedCost) return a.estimatedCost - b.estimatedCost;
       if (b.fit !== a.fit) return b.fit - a.fit;
+      const er = engineOrder(a.engineRank) - engineOrder(b.engineRank);
+      if (er !== 0) return er;
       return a.key.localeCompare(b.key);
     });
   }
@@ -505,7 +547,7 @@ export function pinViability(
     return { ok: true };
   }
   const hints = [
-    reasons.includes("local-model") ? "ollama needs --tier local" : "",
+    reasons.includes("local-model") ? "local models need --tier local" : "",
     reasons.includes("paid-model") ? "free tier selects only zero-price rows" : "",
     reasons.includes("provider-free-unsupported") ? "provider has no free tier support" : "",
     reasons.includes("free-model") ? "free cloud offers need selection.free_cloud_models_enabled = true" : "",
