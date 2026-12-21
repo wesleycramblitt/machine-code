@@ -33,5 +33,4 @@ code = 0.2
 
 [loop]
 progress_tools = ["ask", "finish"]
-nudge = "No question progress in {streak} turns. Answer now: synthesize the answer and call `finish`."
 gate_failure = "The question has no acceptance gate. Call `finish` with the answer."

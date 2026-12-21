@@ -8,15 +8,14 @@
 
 2. **Measure, do not skim** - page the event stream and count:
    - calls before the first edit or write, and total calls per edit;
-   - read-only turns, repeated inspect arguments, and `repeat_read_nudge` events;
-   - `record_nudge` streaks the model ignored;
+   - read-only turns and repeated inspect arguments;
    - `tool_args_repaired` counts per tool;
    - `gate_retry` / `gates` failures and their text;
    - `retry`, `error_classified`, `output_downshift` (provider limits);
    - input and output tokens per call, and the context each call carried.
 
    Filter with `types:`:
-   `runData {action:"events", id:"<run-id>", types:"model_call_end,tool_call,tool_args_repaired,record_nudge,repeat_read_nudge,gate_retry,gates,retry", limit:50}`
+   `runData {action:"events", id:"<run-id>", types:"model_call_end,tool_call,tool_args_repaired,gate_retry,gates,retry", limit:50}`
    Then page with `offset` / `limit`.
 
    Read prompts whole when the question is what the model saw:
@@ -35,7 +34,7 @@ Prefer the earliest layer that can carry the fix, in this order:
 2. **Context** - what the prompt carries: run state, symbols, evidence, retained calls, budgets.
 3. **Tools** - the tool contract itself: clearer errors, better defaults, batching, self-verifying output.
 
-Guards and nudges come last. A nudge or breaker only helps when the model already has the information and ignores it; propose one only when the evidence shows the prompt/context/tool path cannot carry the fix, and say why the earlier layers are not enough.
+Guards come last. The user's standing preference is no nudges or behavioral guards: the model's context, tools, and repo state should be all it needs. A breaker only helps when the model already has the information and ignores it; propose one only when the evidence shows the prompt/context/tool path cannot carry the fix, and say why the earlier layers are not enough.
 
 ## Rules
 

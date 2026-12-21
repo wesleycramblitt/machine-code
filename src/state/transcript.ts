@@ -84,6 +84,17 @@ export function loadTranscript(runDir: string): TranscriptFile | null {
   }
 }
 
+/**
+ * Messages a run carries forward from a stored transcript (fork or resume).
+ * Any system message is dropped: the run resolves its own role, mode, and
+ * tool list, and replaying a stored prompt would hand the model stale
+ * instructions (observed: a PLAN-gated fork whose prompt still said
+ * AUTONOMOUS and hid the ask tool the harness had registered).
+ */
+export function carryMessages<T extends { role?: unknown }>(messages: readonly T[]): T[] {
+  return messages.filter((message) => message.role !== "system");
+}
+
 export function transcriptChars(messages: readonly unknown[]): number {
   let total = 0;
   for (const m of messages) {

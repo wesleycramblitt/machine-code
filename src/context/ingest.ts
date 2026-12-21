@@ -67,7 +67,6 @@ export function ingestTurn(
 
     const calls = toolCalls(assistant);
     let changed = false;
-    let commandRan = false;
     let commandName = "";
     let verified = false;
 
@@ -183,10 +182,12 @@ export function ingestTurn(
         // tree; treating introspection as verification put runs into a test
         // loop before they made a single edit.
         if ((str(args.action) ?? "run") !== "run") continue;
-        commandRan = true;
         commandName = str(args.name) ?? "command";
         host.addCommandFact(commandName, message.isError !== true, turn, excerpt(resultText));
-        verified = true;
+        // Only a gate is verification. A read-only status call or a mkdir is
+        // not: marking any command "verified" parked runs in the verify phase
+        // ("fix any gate output, then call finish again") with nothing to fix.
+        if (commandName.startsWith("gate:")) verified = true;
         // Issue curation is not worktree mutation, but it IS a run change:
         // record create/update/delete as change facts so they show up in the
         // run-state "Changes:" block every turn — the architect sees exactly

@@ -43,8 +43,6 @@ export interface AgentLoopConfig {
    * Empty means every command counts when `command` is a progress tool.
    */
   progressCommands: readonly string[];
-  /** Nudge text. `{streak}`, `{actions}` are replaced. Omit for a default. */
-  nudge?: string;
   /** Gate-failure instruction. `{attempt}`, `{max}` are replaced. Omit for a default. */
   gateFailure?: string;
   /** Hard cap on model calls for one run. Omit for the global default. */
@@ -334,8 +332,8 @@ function modeConfigs(role: RoleData, modes: readonly string[]): Record<string, A
 /**
  * Default loop contract. Writable roles advance by editing a file; read-only
  * roles advance by finishing (and, when configured, by curating or writing a
- * reference). Role TOMLs should name their real progress actions so the stall
- * nudge never asks a role to use a tool it does not have.
+ * reference). Role TOMLs name their real progress actions so a
+ * wrong-tool message never asks a role to use a tool it does not have.
  */
 function loopConfig(role: RoleData): AgentLoopConfig {
   const raw = role.loop;
@@ -348,14 +346,12 @@ function loopConfig(role: RoleData): AgentLoopConfig {
       ? ["edit", "write", "finish"]
       : ["finish"];
   const progressCommands = strings(table.progress_commands);
-  const nudge = typeof table.nudge === "string" && table.nudge.trim() ? table.nudge.trim() : undefined;
   const gateFailure =
     typeof table.gate_failure === "string" && table.gate_failure.trim() ? table.gate_failure.trim() : undefined;
   const maxCalls = asNum(table, "max_calls") ?? asNum(role.selection, "max_calls");
   return {
     progressTools,
     progressCommands,
-    ...(nudge ? { nudge } : {}),
     ...(gateFailure ? { gateFailure } : {}),
     ...(maxCalls !== undefined ? { maxCalls } : {}),
   };

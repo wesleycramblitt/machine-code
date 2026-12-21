@@ -68,6 +68,68 @@ describe("state block budget", () => {
     }
   });
 
+  it("a re-set plan never un-does a completed step", () => {
+    const { dir, s } = store();
+    try {
+      s.setPlan([
+        { text: "anchor config values", done: false },
+        { text: "curate the feature issue", done: false },
+      ]);
+      s.setPlan([
+        { text: "anchor config values", done: true },
+        { text: "curate the feature issue", done: false },
+      ]);
+      // The model re-sends its stale list after re-reading; progress must stay.
+      s.setPlan([
+        { text: "anchor config values", done: false },
+        { text: "curate the feature issue", done: false },
+      ]);
+      assert.deepEqual(s.getState().plan.steps.map((step) => step.done), [true, false]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("folds a reworded duplicate note instead of echoing it back", () => {
+    const { dir, s } = store();
+    try {
+      s.note("finding", "The repo is missing workflows/ and inputs/ scaffolding; config.yaml already passes the test gate.");
+      s.note("finding", "The repo is missing workflows/ and inputs/ scaffolding, and config.yaml already passes the test gate.");
+      const active = s.getState().facts.filter((fact) => fact.status === "active" && fact.kind === "finding");
+      assert.equal(active.length, 1);
+      assert.match(active[0].text, /workflows/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps distinct notes apart", () => {
+    const { dir, s } = store();
+    try {
+      s.note("finding", "assemble.py trims each render to its shot duration before the xfade stitch");
+      s.note("finding", "config.yaml has no audio section for the render stage yet");
+      const active = s.getState().facts.filter((fact) => fact.status === "active" && fact.kind === "finding");
+      assert.equal(active.length, 2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("the verify next-line asks for a repair only when a gate failed", () => {
+    const { dir, s } = store();
+    try {
+      s.setPhase("verify");
+      s.addCommandFact("gate:test", true, 1);
+      assert.match(s.renderBlock(), /call finish when the deliverable is met/);
+      assert.doesNotMatch(s.renderBlock(), /fix the failing gate output/);
+
+      s.addCommandFact("gate:build", false, 2);
+      assert.match(s.renderBlock(), /fix the failing gate output, then call finish again/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("forget removes a note by id", () => {
     const { dir, s } = store();
     try {

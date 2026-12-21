@@ -38,5 +38,4 @@ general = 0.15
 
 [loop]
 progress_tools = ["finish"]
-nudge = "No analysis progress in {streak} turns. Turn the reads into a finding with run and event refs, or call `finish`."
 gate_failure = "The acceptance gate failed. Read the failure, fix the analysis, then call `finish` again."

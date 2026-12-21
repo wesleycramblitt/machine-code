@@ -42,5 +42,4 @@ reference = "on-demand"
 [loop]
 progress_tools = ["command", "ask", "finish"]
 progress_commands = ["issue:create", "issue:update"]
-nudge = "No material curation progress in {streak} turns. Advance now: create or update an issue with the command tool (`issue:create` / `issue:update`), or call `finish`. Reading, notes, and plans are bookkeeping."
 gate_failure = "The curation gate failed. Fix the issue set, not source files: use `issue:create` / `issue:update` (add `depends:` edges, split, or remove overlaps), then call `finish` again."

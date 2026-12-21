@@ -33,5 +33,4 @@ reference = "include"
 [loop]
 progress_tools = ["command", "finish"]
 progress_commands = ["reference:write", "reference:reindex"]
-nudge = "No store progress in {streak} turns. Advance now: write or reindex a reference bundle, or call `finish`."
 gate_failure = "The reference gate failed. Fix the store bundle with the reference commands, then call `finish` again."

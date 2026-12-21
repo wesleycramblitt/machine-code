@@ -45,7 +45,7 @@ import { renderPromptMessages, keptToolCallIds } from "./context/render.js";
 import { toolIndexBody } from "./context/references.js";
 import { findIssue } from "./plan/issues.js";
 import { buildEvidence, changedIssuesText, evidenceHandle, MAX_LEDGER_ENTRIES, type RetainedCall } from "./context/evidence.js";
-import { isMaterialProgress, progressActions, progressNudge, repeatReadNudge } from "./context/progress.js";
+import { progressActions } from "./context/progress.js";
 import { runCommand } from "./commands/registry.js";
 import type { FinishRequest } from "./tools/finish.js";
 import { gateFailureText, runGates, type GateSpec } from "./verify.js";
@@ -712,13 +712,6 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
   let lastOverviewChars = 0;
   let lastBudget: ContextBudget | null = null;
   let lastSymbolsChars = 0;
-  /** Consecutive turns with tool calls but no edit, write, or finish. Notes
-   * and plan updates are bookkeeping, not progress, and do not reset this. */
-  let readOnlyStreak = 0;
-  /** Identical inspect calls this run, by prepared params. Repeated reads
-   * are intercepted by name instead of being mistaken for progress. */
-  const inspectCounts = new Map<string, number>();
-  let repeatReadWarning: string | null = null;
   /** Identical failed tool calls this run; a resend must change its args. */
   const failedCallCounts = new Map<string, number>();
   let failedCallWarning: string | null = null;
@@ -773,19 +766,13 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
     return { symbols, map, state, evidence, transcript, wholeFile, contextBlock };
   };
 
-  /** Reminder appended to the next prompt after turns with no material work. */
-  const withRecordNudge = (
+  /** Corrective feedback appended to the next prompt after tool errors. The
+   * tool result already carries the error; this only fires when the model
+   * repeats the same rejected call or uses a tool it does not have. */
+  const withToolFeedback = (
     messages: import("@earendil-works/pi-agent-core").AgentMessage[],
   ): import("@earendil-works/pi-agent-core").AgentMessage[] => {
     const additions: string[] = [];
-    if (readOnlyStreak >= 1) {
-      recorder.event("record_nudge", { streak: readOnlyStreak });
-      additions.push(progressNudge(readOnlyStreak, input.agent.loop));
-    }
-    if (repeatReadWarning) {
-      additions.push(repeatReadWarning);
-      repeatReadWarning = null;
-    }
     if (failedCallWarning) {
       additions.push(failedCallWarning);
       failedCallWarning = null;
@@ -1213,7 +1200,7 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
 
     // The ask tool needs a suspension hook that checkpoints the transcript
     // while the pending ask tool call is the transcript tail.
-    const { saveTranscript } = await import("./state/transcript.js");
+    const { saveTranscript, carryMessages } = await import("./state/transcript.js");
     const checkpoint = (): void => {
       try {
         saveTranscript(recorder.dir, {
@@ -1538,7 +1525,12 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
         thinkingLevel: "low",
         systemPrompt: input.agent.prompt,
         tools,
-        ...(carriedMessages && carriedMessages.length > 0 ? { messages: stripTrailingPrompt(carriedMessages, input.request) } : {}),
+        // A carried transcript may contain a system message from an earlier
+        // lifecycle (fork/resume). Never replay it: this run's own prompt is
+        // the only system instruction, or the model follows stale ones.
+        ...(carriedMessages && carriedMessages.length > 0
+          ? { messages: stripTrailingPrompt(carryMessages(carriedMessages), input.request) }
+          : {}),
       },
       sessionId: recorder.id,
       convertToLlm,
@@ -1701,7 +1693,7 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
         }
         const { symbols: sBudget, state: stBudget } = computeBudgets(undefined, input.symbolsMaxChars);
         const tb = computeBudgets(lastBudget?.inputChars).transcript;
-        return withRecordNudge(renderPromptMessages(
+        return withToolFeedback(renderPromptMessages(
           messages,
           memory,
           mapIndex,
@@ -1799,7 +1791,7 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
             pendingEvidence?.messages,
             budgets.transcript,
           );
-          return { ..._rendered, messages: withRecordNudge(_rendered.messages) };
+          return { ..._rendered, messages: withToolFeedback(_rendered.messages) };
         };
 
         let rendered = await renderFor(currentRow);
@@ -1968,37 +1960,6 @@ export async function runLoop(input: RunLoopInput): Promise<RunLoopResult> {
           const message = event.message as AssistantMessage;
           if (message.role === "assistant") {
             lastAssistant = message;
-            // Only material actions count as progress. Notes, plan updates,
-            // and reads are bookkeeping: letting them reset the streak is
-            // what let one run re-read the same files for hours.
-            const turnCalls = message.content.filter((block) => block.type === "toolCall");
-            // Intent is not progress: a rejected `issue:create` or a tool the
-            // role does not have must not reset the streak. Keep only calls
-            // whose execution succeeded.
-            const successfulCalls = turnCalls.filter((block) => {
-              const id = (block as { id?: unknown }).id;
-              return typeof id !== "string" || successfulToolCalls.has(id);
-            });
-            const recorded = isMaterialProgress(successfulCalls, input.agent.loop);
-            if (recorded) readOnlyStreak = 0;
-            else if (turnCalls.length > 0) readOnlyStreak += 1;
-            for (const block of turnCalls) {
-              if (block.type !== "toolCall" || block.name !== "inspect") continue;
-              const rawArgs = (block.arguments ?? {}) as Record<string, unknown>;
-              const canonicalArgs = canonicalInspectParams(rawArgs);
-              // Count semantic reads canonically (the same symbol through
-              // different legacy targets is one read), but use the raw params
-              // for the evidence handle the state block actually renders.
-              const key = JSON.stringify(canonicalArgs);
-              const count = (inspectCounts.get(key) ?? 0) + 1;
-              inspectCounts.set(key, count);
-              if (count >= 3 && count % 3 === 0) {
-                const handle = evidenceHandle({ tool: "inspect", params: rawArgs });
-                const label = String(rawArgs.query ?? canonicalArgs.query ?? key).slice(0, 80);
-                repeatReadWarning = repeatReadNudge(count, label, handle, input.agent.loop);
-                recorder.event("repeat_read_nudge", { count, handle, args: canonicalArgs });
-              }
-            }
             const usage = message.usage ?? zeroUsage;
             const actual = usage.cost?.total;
             const actualContextTokens = usage.input + usage.cacheRead;

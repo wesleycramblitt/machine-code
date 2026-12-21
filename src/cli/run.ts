@@ -15,7 +15,7 @@ import { resolveSelectionContext, pickWithContext, pinViability } from "../selec
 // agents resolved inside orchestrate.ts
 import { RunRecorder, listRuns, listAllRuns, registerProject, reconcileRun, pruneRuns, sendControl, waitForControlAck, isPidAlive, type RunSummary } from "../state/runs.js";
 import { appendInbox, readInbox, latestUnansweredQuestion, pendingQuestions, remainingQuestions } from "../state/question.js";
-import { askQuestionTexts, loadTranscript, repairResumeTail } from "../state/transcript.js";
+import { askQuestionTexts, carryMessages, loadTranscript, repairResumeTail } from "../state/transcript.js";
 import { ENGINEER_WORK_STATUSES, appendIssueGateFailure, ensureIssueVerification, findIssue, gateFailureAttempts, moveIssue, writeIssue } from "../plan/issues.js";
 import { agentForIssue } from "../plan/lifecycle.js";
 import { suggestHints, suggestionText, withKeywordTerms } from "../map/suggest.js";
@@ -1100,7 +1100,12 @@ export async function cmdRun(argv: string[]): Promise<number> {
     const transcript = loadTranscript(parentDir);
     if (transcript && transcript.messages.length > 0) {
       forkMessages = [
-        ...(transcript.messages as import("@earendil-works/pi-agent-core").AgentMessage[]),
+        // Never carry the parent's system message: the child has its own
+        // resolved prompt, and the parent's would shadow it as stale
+        // role/mode/tool instructions.
+        ...carryMessages(
+          transcript.messages as import("@earendil-works/pi-agent-core").AgentMessage[],
+        ),
         {
           role: "user" as const,
           content: `**Forked from run ${parentRun.id} with a new objective:**\n\n${request}`,

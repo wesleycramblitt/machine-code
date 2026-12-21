@@ -117,6 +117,27 @@ function sha1(text: string): string {
   return createHash("sha1").update(text).digest("hex");
 }
 
+/** Step identity for plan merging: whitespace- and case-insensitive text. */
+function stepKey(text: string): string {
+  return text.replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+/**
+ * Word-set overlap between two notes, used to fold reworded duplicates of the
+ * same conclusion. Short notes (< 8 meaningful words) never fold: at that
+ * length two different conclusions look alike.
+ */
+function noteSimilarity(a: string, b: string): number {
+  const words = (text: string): Set<string> =>
+    new Set(text.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length > 2));
+  const wa = words(a);
+  const wb = words(b);
+  if (wa.size < 8 || wb.size < 8) return 0;
+  let shared = 0;
+  for (const word of wa) if (wb.has(word)) shared += 1;
+  return shared / (wa.size + wb.size - shared);
+}
+
 
 function num(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) ? Math.floor(value) : fallback;
@@ -330,9 +351,23 @@ export class RunStateStore {
         this.state.counters.turn = Math.max(this.state.counters.turn, entry.turn);
         this.state.counters.steps += 1;
         break;
-      case "plan":
-        this.state.plan = entry.plan;
+      case "plan": {
+        // A re-set plan never regresses a step. Models re-send the whole list
+        // (often with done:false) after re-reading, and losing the checkmarks
+        // restarts work that was already finished.
+        const previousDone = new Set(
+          (this.state.plan?.steps ?? [])
+            .filter((step) => step.done)
+            .map((step) => stepKey(step.text)),
+        );
+        this.state.plan = {
+          ...entry.plan,
+          steps: entry.plan.steps.map((step) =>
+            step.done || previousDone.has(stepKey(step.text)) ? { ...step, done: true } : step,
+          ),
+        };
         break;
+      }
     }
   }
 
@@ -357,6 +392,25 @@ export class RunStateStore {
       ? `${clean.slice(0, NOTE_MAX_CHARS)}…[truncated at ${NOTE_MAX_CHARS}; split into several notes]`
       : clean;
     const key = `${kind}:${sha1(`${clean}\0${refsParsed.map((ref) => ref.path).join("\0")}`)}`;
+    // The same conclusion reworded is not new knowledge. Fold it into the
+    // existing note (latest wording wins) so the block cannot echo itself back
+    // and the model stops re-deriving what it already recorded. Refs must
+    // match: the same words about different files are different findings.
+    const refKey = refsParsed.map((ref) => ref.path).sort().join("\0");
+    const duplicate = this.state.facts.find(
+      (fact) =>
+        fact.status === "active" &&
+        fact.kind === kind &&
+        fact.refs.map((ref) => ref.path).sort().join("\0") === refKey &&
+        noteSimilarity(fact.text, capped) >= 0.8,
+    );
+    if (duplicate) {
+      duplicate.text = capped;
+      duplicate.turn = at;
+      this.recorder?.event("state_note_folded", { turn: at, kind, id: duplicate.id });
+      this.saveMarkdown();
+      return;
+    }
     this.append({
       type: "fact",
       fact: {
@@ -563,10 +617,18 @@ export class RunStateStore {
 
     const build = (showIds: boolean, withheld: number, hiddenIds: string[]): string => {
       const runChanges = changes.filter((fact) => !fact.key.startsWith("change:git:"));
+      // Verify only asks for a repair when a gate actually failed. Otherwise
+      // it invites a finish-loop: "fix any gate output, then call finish
+      // again" after a passing gate reads as unfinished business forever.
+      const gateFailed = active.some(
+        (fact) => fact.key.startsWith("command:gate:") && fact.key.endsWith(":false"),
+      );
       const next = this.state.phase === "done"
         ? "finished"
         : this.state.phase === "verify"
-          ? "fix any gate output, then call finish again"
+          ? gateFailed
+            ? "fix the failing gate output, then call finish again"
+            : "call finish when the deliverable is met"
           : "make the smallest change that satisfies the issue, then call finish";
       const plan = this.state.plan;
       const lines: string[] = ["<run-state>", `Phase: ${this.state.phase} · next: ${next}`];

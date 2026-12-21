@@ -256,17 +256,16 @@ the model's final response. `machine_code show`, the TUI Overview, and the
 not `completed`, and says so in the summary.
 
 The run loop is configured per agent in the role TOML's `[loop]` table. The
-loop is otherwise shared, so a new role gets the right nudge and cap without
-editing `src/loop.ts`:
+loop is otherwise shared, so a new role gets the right progress actions and
+cap without editing `src/loop.ts`:
 
 ```toml
 [loop]
-progress_tools = ["edit", "write", "finish"]   # tools that count as progress
+progress_tools = ["edit", "write", "finish"]   # tools this role advances with
 progress_commands = []                          # command names that count
 # Optional caps. Omit them to use the global 250-call ceiling and no turn cap.
 # max_turns = 100                               # assistant-turn cap
 # max_calls = 250                               # hard model-call cap
-nudge = "..."                                   # optional stall message
 gate_failure = "..."                            # optional gate-repair instruction
 ```
 
@@ -275,7 +274,7 @@ Architect progress is `issue:create` / `issue:update`, engineer progress is
 `reference:reindex`; notes, plans, and reads are bookkeeping for every role.
 A role that calls a tool it does not have is corrected once and blocked on the
 next repeat. The global call ceiling is 250 and there is no assistant-turn cap
-by default; a low-progress streak only nudges, it never blocks the run.
+by default; the loop adds no progress nudges of its own.
 Provider retries and model rotations do not refill a configured turn or token
 budget. A token budget counts total tokens, including cache reads, so a
 cache-heavy run can hit it sooner than its cost suggests. `budget_tokens` is
@@ -311,8 +310,8 @@ The loop detects stalls by the role's own progress contract, not by call
 shape. An engineer advances with `edit`/`write`; an architect advances with
 `issue:create`/`issue:update`; a reference run advances with
 `reference:write`/`reference:reindex`. Reading, notes, and plan updates are
-bookkeeping. A turn with no material progress increments an idle streak and
-draws a nudge; it never blocks the run. The same tool
+bookkeeping; nothing is injected to steer them, the model decides from the
+context, tools, and repo state it has. The same tool
 error repeated three turns in a row is intercepted by handle, and a role that
 calls a tool it does not have is corrected once and blocked on the next repeat.
 `max_turns` and `max_calls` bound the rest of the run.
